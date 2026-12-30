@@ -8,23 +8,96 @@
     <string name="status_loading">Memuat…</string>
     <string name="status_offline">Koneksi terputus</string>
     <string name="error_title">Tidak Dapat Terhubung</string>
-    <string name="error_message">Pastikan perangkat terhubung ke internet lalu coba muat ulang halaman kasir.</string>
+    <string name="error_message">Pastikan perangkat terhubung ke internet. Aplikasi akan memuat ulang otomatis begitu koneksi kembali.</string>
     <string name="error_retry">Coba Lagi</string>
     <string name="error_open_browser">Buka di Browser</string>
+
+    <string name="shortcut_kasir">Kasir</string>
+    <string name="shortcut_dapur">Dapur</string>
+    <string name="shortcut_menu">Menu</string>
+
+    <string name="banner_offline">Koneksi terputus — menunggu internet untuk muat ulang otomatis…</string>
+    <string name="banner_reconnected">Internet kembali terhubung — memuat ulang kasir…</string>
+
+    <string name="calc_title">Kalkulator Kembalian</string>
+    <string name="calc_subtitle">Hitung cepat uang kembali pelanggan</string>
+    <string name="calc_total_label">Total Belanja</string>
+    <string name="calc_cash_label">Uang Diterima</string>
+    <string name="calc_change_label">Kembalian</string>
+    <string name="calc_exact_label">Uang Pas</string>
+    <string name="calc_short_label">Kurang</string>
+    <string name="calc_exact_chip">Uang Pas</string>
+    <string name="calc_reset_all">Reset Semua</string>
+    <string name="calc_clear_total">Kosongkan Total Belanja</string>
+    <string name="calc_clear_cash">Kosongkan Uang Diterima</string>
+    <string name="cd_calculator">Kalkulator Kembalian</string>
+    <string name="menu_calculator">Kalkulator Kembalian</string>
+    <string name="status_battery_cd">Baterai %1$d persen</string>
+    <string name="status_printer_ready">Printer %1$dmm</string>
+    <string name="status_printer_none">Tanpa printer</string>
+
     <string name="cd_brand_logo">Logo Bakmie Judes</string>
     <string name="cd_hero_banner">Ilustrasi Bakmie Judes Kasir</string>
     <string name="cd_back">Kembali</string>
-    <string name="cd_home">Ke Halaman Kasir</string>
     <string name="cd_reload">Muat Ulang</string>
     <string name="cd_print">Cetak Struk</string>
     <string name="cd_fullscreen">Layar Penuh</string>
     <string name="cd_exit_fullscreen">Tampilkan Bar Alat</string>
+    <string name="cd_exit_kiosk">Buka Kunci Kiosk</string>
     <string name="cd_more_options">Opsi Lainnya</string>
+    <string name="cd_backspace">Hapus Digit</string>
+
     <string name="menu_keep_screen_on">Layar Tetap Menyala</string>
+    <string name="menu_printer_settings">Printer Thermal &amp; Kiosk</string>
+    <string name="menu_enter_kiosk">Mode Kiosk (Kunci PIN)</string>
     <string name="menu_clear_cache">Bersihkan Cache</string>
     <string name="menu_open_external">Buka di Browser</string>
-    <string name="menu_print_receipt">Cetak Halaman / Struk</string>
-    <string name="menu_reset_home">Muat Ulang Kasir</string>
+    <string name="menu_print_pdf">Cetak PDF / Sistem</string>
+
+    <string name="sheet_printer_title">Printer Thermal &amp; Kiosk</string>
+    <string name="sheet_printer_subtitle">Atur printer Bluetooth 58mm/80mm dan pengamanan mode kiosk</string>
+    <string name="printer_section_title">Printer Bluetooth</string>
+    <string name="printer_paper_width">Lebar Kertas</string>
+    <string name="printer_width_58">58 mm</string>
+    <string name="printer_width_80">80 mm</string>
+    <string name="printer_permission_needed">Izin Bluetooth diperlukan untuk melihat dan terhubung ke printer yang sudah dipasangkan.</string>
+    <string name="printer_grant_permission">Izinkan Bluetooth</string>
+    <string name="printer_bluetooth_off">Bluetooth belum aktif. Aktifkan Bluetooth terlebih dahulu di pengaturan HP/tablet.</string>
+    <string name="printer_no_adapter">Perangkat ini tidak mendukung Bluetooth.</string>
+    <string name="printer_empty_paired">Belum ada printer Bluetooth terpasang. Pasangkan printer di Pengaturan Bluetooth terlebih dahulu.</string>
+    <string name="printer_open_settings">Pengaturan Bluetooth</string>
+    <string name="printer_refresh_list">Segarkan Daftar</string>
+    <string name="printer_selected">Terpilih</string>
+    <string name="printer_test_print">Tes Cetak Struk</string>
+    <string name="printer_print_page">Cetak Teks Halaman Ini</string>
+    <string name="printer_print_system">Cetak PDF / Sistem Android</string>
+    <string name="printer_printing">Mengirim ke printer…</string>
+    <string name="printer_not_selected">Pilih printer thermal terlebih dahulu</string>
+    <string name="printer_print_success">Struk berhasil dikirim ke printer</string>
+    <string name="printer_print_failed">Gagal mencetak: %1$s</string>
+
+    <string name="kiosk_section_title">Keamanan Mode Kiosk</string>
+    <string name="kiosk_pin_configured">PIN Kiosk sudah aktif</string>
+    <string name="kiosk_pin_not_set">Belum ada PIN Kiosk</string>
+    <string name="kiosk_pin_set_action">Atur PIN</string>
+    <string name="kiosk_pin_change_action">Ubah PIN</string>
+    <string name="kiosk_pin_clear_action">Hapus PIN</string>
+    <string name="kiosk_start_action">Aktifkan Mode Kiosk</string>
+    <string name="kiosk_pin_setup_title">Atur PIN Kiosk</string>
+    <string name="kiosk_pin_setup_desc">Masukkan 4–6 digit PIN untuk mengunci dan membuka Mode Kiosk di kasir.</string>
+    <string name="kiosk_pin_confirm_desc">Masukkan ulang PIN yang sama untuk konfirmasi.</string>
+    <string name="kiosk_pin_unlock_title">Buka Kunci Kiosk</string>
+    <string name="kiosk_pin_unlock_desc">Masukkan PIN untuk keluar dari Mode Kiosk.</string>
+    <string name="kiosk_pin_mismatch">PIN tidak cocok, silakan ulangi.</string>
+    <string name="kiosk_pin_wrong">PIN salah. Coba lagi.</string>
+    <string name="kiosk_pin_saved">PIN Kiosk berhasil disimpan</string>
+    <string name="kiosk_pin_cleared">PIN Kiosk dihapus</string>
+    <string name="kiosk_locked_toast">Mode Kiosk aktif. Ketuk ikon gembok untuk keluar.</string>
+    <string name="kiosk_unlocked_toast">Mode Kiosk dinonaktifkan</string>
+    <string name="kiosk_pin_min_digits">Minimal 4 digit PIN</string>
+    <string name="kiosk_save">Simpan</string>
+    <string name="kiosk_unlock">Buka</string>
+
     <string name="dialog_ok">OK</string>
     <string name="dialog_cancel">Batal</string>
     <string name="dialog_alert_title">Informasi</string>
@@ -32,4 +105,5 @@
     <string name="toast_cache_cleared">Cache berhasil dibersihkan</string>
     <string name="toast_print_error">Fitur cetak tidak tersedia di halaman ini</string>
     <string name="toast_external_error">Tidak ada aplikasi untuk membuka tautan ini</string>
+    <string name="toast_no_page_text">Tidak ada teks struk yang ditemukan di halaman ini</string>
 </resources>

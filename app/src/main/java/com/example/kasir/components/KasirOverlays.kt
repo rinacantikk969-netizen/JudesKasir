@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
@@ -324,6 +325,36 @@ fun ExitFullscreenPill(
             Icon(
                 imageVector = Icons.Rounded.FullscreenExit,
                 contentDescription = stringResource(R.string.cd_exit_fullscreen),
+                tint = Color.White,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun ExitKioskPill(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .padding(top = 12.dp, end = 12.dp)
+            .minimumInteractiveComponentSize()
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .testTag("exit_kiosk_button"),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.88f),
+        shadowElevation = 6.dp
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Lock,
+                contentDescription = stringResource(R.string.cd_exit_kiosk),
                 tint = Color.White,
                 modifier = Modifier.size(20.dp)
             )

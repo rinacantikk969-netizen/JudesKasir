@@ -1,12 +1,55 @@
 package com.example.kasir
 
+import androidx.annotation.StringRes
+import com.example.R
+
+enum class KasirShortcut(
+    @param:StringRes val labelRes: Int,
+    val path: String,
+    val url: String,
+    val testTag: String
+) {
+    KASIR(
+        labelRes = R.string.shortcut_kasir,
+        path = "/kasir",
+        url = "${KasirConfig.BASE_URL}/kasir",
+        testTag = "shortcut_kasir"
+    ),
+    DAPUR(
+        labelRes = R.string.shortcut_dapur,
+        path = "/dapur",
+        url = "${KasirConfig.BASE_URL}/dapur",
+        testTag = "shortcut_dapur"
+    ),
+    MENU(
+        labelRes = R.string.shortcut_menu,
+        path = "/menu",
+        url = "${KasirConfig.BASE_URL}/menu",
+        testTag = "shortcut_menu"
+    );
+
+    companion object {
+        fun fromUrl(url: String): KasirShortcut? {
+            val lower = url.lowercase()
+            return entries.firstOrNull { lower.contains(it.path) }
+        }
+    }
+}
+
 object KasirConfig {
-    const val KASIR_URL =
-        "https://dobakmiejudes-com-juara-pedes-bakmie-judes-897064305836.asia-east1.run.app/kasir"
+    const val BASE_URL =
+        "https://dobakmiejudes-com-juara-pedes-bakmie-judes-897064305836.asia-east1.run.app"
+    const val KASIR_URL = "$BASE_URL/kasir"
     const val ALLOWED_HOST =
         "dobakmiejudes-com-juara-pedes-bakmie-judes-897064305836.asia-east1.run.app"
     const val PREFS_NAME = "judes_kasir_prefs"
     const val KEY_FULLSCREEN = "is_fullscreen"
     const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
+    const val KEY_KIOSK_LOCKED = "is_kiosk_locked"
+    const val KEY_KIOSK_PIN_HASH = "kiosk_pin_hash"
+    const val KEY_KIOSK_PIN_SALT = "kiosk_pin_salt"
+    const val KEY_PRINTER_ADDRESS = "printer_address"
+    const val KEY_PRINTER_NAME = "printer_name"
+    const val KEY_PAPER_WIDTH = "printer_paper_width"
     const val PRINT_BRIDGE_NAME = "AndroidPrinter"
 }

@@ -27,11 +27,19 @@ import android.widget.Toast
 import com.example.R
 
 class KasirPrintBridge(
-    private val onPrintRequested: () -> Unit
+    private val onPrintRequested: () -> Unit,
+    private val onPrintTextRequested: (String) -> Unit
 ) {
     @JavascriptInterface
     fun print() {
         onPrintRequested()
+    }
+
+    @JavascriptInterface
+    fun printText(text: String?) {
+        if (!text.isNullOrBlank()) {
+            onPrintTextRequested(text)
+        }
     }
 }
 
@@ -53,7 +61,8 @@ object KasirWebViewHelper {
         onJsAlert: (String, JsResult) -> Unit,
         onJsConfirm: (String, JsResult) -> Unit,
         onFileChooser: (ValueCallback<Array<Uri>>?, Intent?) -> Boolean,
-        onPrintRequested: (WebView) -> Unit
+        onPrintRequested: (WebView) -> Unit,
+        onPrintTextRequested: (String) -> Unit
     ): WebView {
         val webView = WebView(context).apply {
             layoutParams = ViewGroup.LayoutParams(
@@ -96,9 +105,10 @@ object KasirWebViewHelper {
         }
 
         webView.addJavascriptInterface(
-            KasirPrintBridge {
-                webView.post { onPrintRequested(webView) }
-            },
+            KasirPrintBridge(
+                onPrintRequested = { webView.post { onPrintRequested(webView) } },
+                onPrintTextRequested = { text -> webView.post { onPrintTextRequested(text) } }
+            ),
             KasirConfig.PRINT_BRIDGE_NAME
         )
 
@@ -231,6 +241,28 @@ object KasirWebViewHelper {
             webView.destroy()
         } catch (t: Throwable) {
             Log.w(TAG, "Ignored error while destroying WebView: ${t.message}")
+        }
+    }
+
+    fun extractPageText(webView: WebView, onResult: (String) -> Unit) {
+        val script = """
+            (function() {
+                var target = document.querySelector('[data-receipt], .receipt, .struk, main') || document.body;
+                return target ? target.innerText : '';
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(script) { raw ->
+            val unescaped = decodeJsString(raw)
+            onResult(unescaped)
+        }
+    }
+
+    private fun decodeJsString(raw: String?): String {
+        if (raw.isNullOrBlank() || raw == "null") return ""
+        return try {
+            org.json.JSONTokener(raw).nextValue()?.toString().orEmpty()
+        } catch (_: Exception) {
+            raw.trim('"')
         }
     }
 
