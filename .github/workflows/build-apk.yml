@@ -1,0 +1,74 @@
+name: Build & Publish Free APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Generate debug keystore if missing
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=JudesKasir,O=BakmieJudes,C=ID"
+          fi
+
+      - name: Build APK
+        run: |
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+            ./gradlew :app:assembleDebug --no-daemon
+          else
+            gradle :app:assembleDebug --no-daemon
+          fi
+          cp app/build/outputs/apk/debug/app-debug.apk JudesKasir.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: JudesKasir-APK
+          path: JudesKasir.apk
+
+      - name: Publish APK to GitHub Releases (latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: "Judes Kasir (APK Terbaru)"
+          body: |
+            File APK **Bakmie Judes Kasir** siap pasang (gratis, tanpa Play Store).
+
+            **Cara install di HP / Tablet Android:**
+            1. Unduh file `JudesKasir.apk` di bawah.
+            2. Buka file dan izinkan *Install dari sumber tidak dikenal*.
+            3. Selesai — aplikasi siap dipakai!
+          files: JudesKasir.apk
+          prerelease: false
+          make_latest: true

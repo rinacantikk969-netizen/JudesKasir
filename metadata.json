@@ -1,0 +1,6 @@
+{
+  "name": "Judes Kasir",
+  "description": "Aplikasi kasir resmi Bakmie Judes Juara Pedes dengan dukungan cetak struk, mode layar penuh, dan integrasi WhatsApp.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
