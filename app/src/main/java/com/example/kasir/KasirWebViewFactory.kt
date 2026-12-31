@@ -5,10 +5,14 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.print.PrintAttributes
 import android.print.PrintManager
+import android.util.Base64
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
@@ -28,11 +32,25 @@ import com.example.R
 
 class KasirPrintBridge(
     private val onPrintRequested: () -> Unit,
-    private val onPrintTextRequested: (String) -> Unit
+    private val onPrintHtmlRequested: (String) -> Unit,
+    private val onPrintTextRequested: (String) -> Unit,
+    private val onWriteEscPosBytes: (ByteArray) -> Unit,
+    private val onRequestBluetoothPrinter: () -> Boolean,
+    private val onRequestUsbPrinter: () -> Boolean,
+    private val onGetSelectedPrinterJson: () -> String
 ) {
     @JavascriptInterface
     fun print() {
         onPrintRequested()
+    }
+
+    @JavascriptInterface
+    fun printHtml(html: String?) {
+        if (!html.isNullOrBlank()) {
+            onPrintHtmlRequested(html)
+        } else {
+            onPrintRequested()
+        }
     }
 
     @JavascriptInterface
@@ -41,6 +59,28 @@ class KasirPrintBridge(
             onPrintTextRequested(text)
         }
     }
+
+    @JavascriptInterface
+    fun writeEscPosBase64(base64: String?) {
+        if (base64.isNullOrBlank()) return
+        try {
+            val bytes = Base64.decode(base64, Base64.DEFAULT)
+            if (bytes.isNotEmpty()) {
+                onWriteEscPosBytes(bytes)
+            }
+        } catch (_: IllegalArgumentException) {
+            // Ignore malformed payload chunks
+        }
+    }
+
+    @JavascriptInterface
+    fun requestBluetoothPrinter(): Boolean = onRequestBluetoothPrinter()
+
+    @JavascriptInterface
+    fun requestUsbPrinter(): Boolean = onRequestUsbPrinter()
+
+    @JavascriptInterface
+    fun getSelectedPrinterJson(): String = onGetSelectedPrinterJson()
 }
 
 object KasirWebViewHelper {
@@ -63,7 +103,12 @@ object KasirWebViewHelper {
         onJsConfirm: (String, JsResult) -> Unit,
         onFileChooser: (ValueCallback<Array<Uri>>?, Intent?) -> Boolean,
         onPrintRequested: (WebView) -> Unit,
-        onPrintTextRequested: (String) -> Unit
+        onPrintHtmlRequested: (String) -> Unit,
+        onPrintTextRequested: (String) -> Unit,
+        onWriteEscPosBytes: (ByteArray) -> Unit,
+        onRequestBluetoothPrinter: () -> Boolean,
+        onRequestUsbPrinter: () -> Boolean,
+        onGetSelectedPrinterJson: () -> String
     ): WebView {
         val webView = WebView(context).apply {
             layoutParams = ViewGroup.LayoutParams(
@@ -108,7 +153,12 @@ object KasirWebViewHelper {
         webView.addJavascriptInterface(
             KasirPrintBridge(
                 onPrintRequested = { webView.post { onPrintRequested(webView) } },
-                onPrintTextRequested = { text -> webView.post { onPrintTextRequested(text) } }
+                onPrintHtmlRequested = { html -> webView.post { onPrintHtmlRequested(html) } },
+                onPrintTextRequested = { text -> webView.post { onPrintTextRequested(text) } },
+                onWriteEscPosBytes = { bytes -> onWriteEscPosBytes(bytes) },
+                onRequestBluetoothPrinter = { onRequestBluetoothPrinter() },
+                onRequestUsbPrinter = { onRequestUsbPrinter() },
+                onGetSelectedPrinterJson = { onGetSelectedPrinterJson() }
             ),
             KasirConfig.PRINT_BRIDGE_NAME
         )
@@ -124,18 +174,20 @@ object KasirWebViewHelper {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
+                injectPrinterBridge(view)
                 onPageStarted(url)
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                injectPrintOverride(view)
+                injectPrinterBridge(view)
                 CookieManager.getInstance().flush()
                 onPageFinished(url, view?.title, view?.canGoBack() == true)
             }
 
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                 super.doUpdateVisitedHistory(view, url, isReload)
+                injectPrinterBridge(view)
                 onHistoryChanged(view?.canGoBack() == true)
             }
 
@@ -170,6 +222,9 @@ object KasirWebViewHelper {
         webView.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 super.onProgressChanged(view, newProgress)
+                if (newProgress in 10..60) {
+                    injectPrinterBridge(view)
+                }
                 onProgressChanged(newProgress)
             }
 
@@ -248,13 +303,31 @@ object KasirWebViewHelper {
     fun extractPageText(webView: WebView, onResult: (String) -> Unit) {
         val script = """
             (function() {
-                var target = document.querySelector('[data-receipt], .receipt, .struk, main') || document.body;
+                var target = document.querySelector('[data-receipt], #print-area, #receipt, .print-area, .receipt, .struk, main') || document.body;
                 return target ? target.innerText : '';
             })();
         """.trimIndent()
         webView.evaluateJavascript(script) { raw ->
             val unescaped = decodeJsString(raw)
             onResult(unescaped)
+        }
+    }
+
+    fun extractPrintableHtml(webView: WebView, onResult: (String) -> Unit) {
+        val script = """
+            (function() {
+                var styles = '';
+                var styleNodes = document.querySelectorAll('style, link[rel="stylesheet"]');
+                for (var i = 0; i < styleNodes.length; i++) {
+                    styles += styleNodes[i].outerHTML + '\n';
+                }
+                var target = document.querySelector('[data-receipt], #print-area, #receipt, .print-area, .receipt, .struk');
+                if (!target) return '';
+                return '<!DOCTYPE html><html><head><meta charset="utf-8">' + styles + '</head><body>' + target.outerHTML + '</body></html>';
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(script) { raw ->
+            onResult(decodeJsString(raw))
         }
     }
 
@@ -267,18 +340,8 @@ object KasirWebViewHelper {
         }
     }
 
-    private fun injectPrintOverride(view: WebView?) {
-        val script = """
-            (function() {
-                if (window.AndroidPrinter && !window.__judesPrintHooked) {
-                    window.__judesPrintHooked = true;
-                    window.print = function() {
-                        window.AndroidPrinter.print();
-                    };
-                }
-            })();
-        """.trimIndent()
-        view?.evaluateJavascript(script, null)
+    private fun injectPrinterBridge(view: WebView?) {
+        view?.evaluateJavascript(KasirPrinterBridgeScript.SCRIPT, null)
     }
 
     private fun handleUri(context: Context, uri: Uri): Boolean {
@@ -325,7 +388,11 @@ object KasirWebViewHelper {
         }
     }
 
-    fun printWebPage(context: Context, webView: WebView) {
+    fun printWebPage(
+        context: Context,
+        webView: WebView,
+        paperWidth: PaperWidth = PaperWidth.MM_58
+    ) {
         try {
             val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager
             if (printManager == null) {
@@ -336,10 +403,11 @@ object KasirWebViewHelper {
                 ).show()
                 return
             }
-            val jobName = "${context.getString(R.string.brand_title)} Kasir"
+            val jobName = "${context.getString(R.string.brand_title)} Struk"
             val printAdapter = webView.createPrintDocumentAdapter(jobName)
+            val mediaSize = thermalMediaSize(paperWidth)
             val attributes = PrintAttributes.Builder()
-                .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                .setMediaSize(mediaSize)
                 .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
                 .build()
             printManager.print(jobName, printAdapter, attributes)
@@ -349,6 +417,97 @@ object KasirWebViewHelper {
                 context.getString(R.string.toast_print_error),
                 Toast.LENGTH_SHORT
             ).show()
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    fun printHtmlToSystemDialog(
+        context: Context,
+        rawHtml: String,
+        paperWidth: PaperWidth
+    ) {
+        val wrapped = KasirPrinterBridgeScript.wrapReceiptHtml(rawHtml, paperWidth.mm)
+        val printWebView = WebView(context)
+        printWebView.settings.javaScriptEnabled = false
+        printWebView.settings.loadsImagesAutomatically = true
+        printWebView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                Handler(Looper.getMainLooper()).postDelayed({
+                    if (view != null) {
+                        printWebPage(context, view, paperWidth)
+                    }
+                }, 180L)
+            }
+        }
+        printWebView.loadDataWithBaseURL(KasirConfig.BASE_URL, wrapped, "text/html", "UTF-8", null)
+    }
+
+    /**
+     * Renders captured web receipt HTML offscreen at exact thermal dot width
+     * (384px for 58mm, 576px for 80mm) and encodes it into ESC/POS raster bytes
+     * so the printed thermal receipt matches Chrome pixel-for-pixel.
+     */
+    @SuppressLint("SetJavaScriptEnabled")
+    fun renderReceiptHtmlToEscPos(
+        context: Context,
+        rawHtml: String,
+        paperWidth: PaperWidth,
+        onRendered: (Result<ByteArray>) -> Unit
+    ) {
+        val targetWidthPx = if (paperWidth == PaperWidth.MM_80) 576 else 384
+        val wrapped = KasirPrinterBridgeScript.wrapReceiptHtml(rawHtml, paperWidth.mm)
+        val offscreen = WebView(context)
+        offscreen.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+        offscreen.settings.javaScriptEnabled = false
+        offscreen.settings.loadsImagesAutomatically = true
+        offscreen.settings.useWideViewPort = false
+        offscreen.layout(0, 0, targetWidthPx, 100)
+
+        var completed = false
+        offscreen.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                if (completed || view == null) return
+                Handler(Looper.getMainLooper()).postDelayed({
+                    if (completed) return@postDelayed
+                    completed = true
+                    try {
+                        val contentHeightCss = view.contentHeight.coerceAtLeast(100)
+                        val densityScale = view.resources.displayMetrics.density.coerceAtLeast(1f)
+                        val measuredHeight = (contentHeightCss * densityScale)
+                            .toInt()
+                            .coerceIn(120, 4200)
+                        view.measure(
+                            View.MeasureSpec.makeMeasureSpec(targetWidthPx, View.MeasureSpec.EXACTLY),
+                            View.MeasureSpec.makeMeasureSpec(measuredHeight, View.MeasureSpec.EXACTLY)
+                        )
+                        view.layout(0, 0, targetWidthPx, measuredHeight)
+                        val bitmap = Bitmap.createBitmap(
+                            targetWidthPx,
+                            measuredHeight,
+                            Bitmap.Config.ARGB_8888
+                        )
+                        val canvas = Canvas(bitmap)
+                        canvas.drawColor(android.graphics.Color.WHITE)
+                        view.draw(canvas)
+                        val escPos = EscPosRasterEncoder.encodeBitmap(bitmap)
+                        bitmap.recycle()
+                        onRendered(Result.success(escPos))
+                    } catch (e: Exception) {
+                        onRendered(Result.failure(e))
+                    } finally {
+                        destroyWebViewSafely(view)
+                    }
+                }, 260L)
+            }
+        }
+        offscreen.loadDataWithBaseURL(KasirConfig.BASE_URL, wrapped, "text/html", "UTF-8", null)
+    }
+
+    private fun thermalMediaSize(paperWidth: PaperWidth): PrintAttributes.MediaSize {
+        return if (paperWidth == PaperWidth.MM_80) {
+            PrintAttributes.MediaSize("THERMAL_80MM", "Thermal 80mm", 3150, 11811)
+        } else {
+            PrintAttributes.MediaSize("THERMAL_58MM", "Thermal 58mm", 2283, 11811)
         }
     }
 }

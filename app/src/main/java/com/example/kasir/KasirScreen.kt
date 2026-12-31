@@ -97,6 +97,10 @@ fun KasirScreen(
 
     val hideTopBar = uiState.isFullscreen || uiState.isKioskLocked
     val activeShortcut = remember(uiState.currentUrl) { KasirShortcut.fromUrl(uiState.currentUrl) }
+    val hasActivePrinter = when (uiState.printerMode) {
+        PrinterConnectionMode.BLUETOOTH -> !uiState.selectedPrinterAddress.isNullOrBlank()
+        PrinterConnectionMode.USB -> !uiState.selectedUsbDeviceName.isNullOrBlank()
+    }
 
     // Apply persisted WebView text zoom live whenever changed
     LaunchedEffect(uiState.textZoom, webViewRef) {
@@ -212,7 +216,7 @@ fun KasirScreen(
                     batteryStatus = uiState.batteryStatus,
                     shiftLabel = uiState.shiftLabel,
                     clockText = uiState.clockText,
-                    hasSelectedPrinter = !uiState.selectedPrinterAddress.isNullOrBlank(),
+                    hasSelectedPrinter = hasActivePrinter,
                     paperWidth = uiState.paperWidth,
                     onBack = {
                         webViewRef?.let { webView ->
@@ -313,10 +317,63 @@ fun KasirScreen(
                                     }
                                 },
                                 onPrintRequested = { wv ->
-                                    KasirWebViewHelper.printWebPage(ctx, wv)
+                                    val activePaperWidth = viewModel.uiState.value.paperWidth
+                                    if (viewModel.hasActivePrinter()) {
+                                        KasirWebViewHelper.extractPrintableHtml(wv) { html ->
+                                            if (html.isNotBlank()) {
+                                                KasirWebViewHelper.renderReceiptHtmlToEscPos(
+                                                    context = ctx,
+                                                    rawHtml = html,
+                                                    paperWidth = activePaperWidth
+                                                ) { res ->
+                                                    res.fold(
+                                                        onSuccess = { bytes -> viewModel.printThermalBytes(bytes) },
+                                                        onFailure = {
+                                                            KasirWebViewHelper.printWebPage(ctx, wv, activePaperWidth)
+                                                        }
+                                                    )
+                                                }
+                                            } else {
+                                                KasirWebViewHelper.printWebPage(ctx, wv, activePaperWidth)
+                                            }
+                                        }
+                                    } else {
+                                        KasirWebViewHelper.printWebPage(ctx, wv, activePaperWidth)
+                                    }
+                                },
+                                onPrintHtmlRequested = { html ->
+                                    val activePaperWidth = viewModel.uiState.value.paperWidth
+                                    if (viewModel.hasActivePrinter()) {
+                                        KasirWebViewHelper.renderReceiptHtmlToEscPos(
+                                            context = ctx,
+                                            rawHtml = html,
+                                            paperWidth = activePaperWidth
+                                        ) { res ->
+                                            res.fold(
+                                                onSuccess = { bytes -> viewModel.printThermalBytes(bytes) },
+                                                onFailure = {
+                                                    KasirWebViewHelper.printHtmlToSystemDialog(ctx, html, activePaperWidth)
+                                                }
+                                            )
+                                        }
+                                    } else {
+                                        KasirWebViewHelper.printHtmlToSystemDialog(ctx, html, activePaperWidth)
+                                    }
                                 },
                                 onPrintTextRequested = { text ->
                                     viewModel.printThermalText(text)
+                                },
+                                onWriteEscPosBytes = { bytes ->
+                                    viewModel.enqueueRawEscPosBytes(bytes)
+                                },
+                                onRequestBluetoothPrinter = {
+                                    viewModel.handleWebBluetoothRequest()
+                                },
+                                onRequestUsbPrinter = {
+                                    viewModel.handleWebUsbRequest()
+                                },
+                                onGetSelectedPrinterJson = {
+                                    viewModel.getSelectedPrinterBridgeJson()
                                 }
                             ).also { webViewRef = it }
                         },
@@ -436,7 +493,7 @@ fun KasirScreen(
                 activeCashierName = uiState.activeCashierName,
                 pettyCashTodayTotal = pettyTodayTotal,
                 defaultModalAmount = uiState.defaultModalAmount,
-                hasSelectedPrinter = !uiState.selectedPrinterAddress.isNullOrBlank(),
+                hasSelectedPrinter = hasActivePrinter,
                 historyEntries = uiState.drawerHistory,
                 onSaveDefaultModal = { amount ->
                     viewModel.saveDefaultModalAmount(amount)
@@ -490,7 +547,7 @@ fun KasirScreen(
                 shiftLabel = uiState.shiftLabel,
                 activeCashierName = uiState.activeCashierName,
                 textZoom = uiState.textZoom,
-                hasSelectedPrinter = !uiState.selectedPrinterAddress.isNullOrBlank(),
+                hasSelectedPrinter = hasActivePrinter,
                 paperWidth = uiState.paperWidth,
                 keepScreenOn = uiState.keepScreenOn,
                 drawerHistoryCount = uiState.drawerHistory.size,
@@ -514,7 +571,7 @@ fun KasirScreen(
                 onEnterFullscreen = { viewModel.toggleFullscreen() },
                 onToggleKeepScreenOn = { viewModel.toggleKeepScreenOn() },
                 onPrintPdf = {
-                    webViewRef?.let { KasirWebViewHelper.printWebPage(context, it) }
+                    webViewRef?.let { KasirWebViewHelper.printWebPage(context, it, uiState.paperWidth) }
                 },
                 onOpenInstallGuide = { viewModel.openInstallGuideSheet() },
                 onOpenBackupDialog = { viewModel.openBackupDialog() },
@@ -624,7 +681,7 @@ fun KasirScreen(
             }
             ShiftRecapSheet(
                 reportText = reportText,
-                hasSelectedPrinter = !uiState.selectedPrinterAddress.isNullOrBlank(),
+                hasSelectedPrinter = hasActivePrinter,
                 onCopy = { text ->
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                     cm?.setPrimaryClip(ClipData.newPlainText("Laporan Shift", text))
@@ -651,7 +708,7 @@ fun KasirScreen(
             }
             WeeklyRecapSheet(
                 summary = weeklySummary,
-                hasSelectedPrinter = !uiState.selectedPrinterAddress.isNullOrBlank(),
+                hasSelectedPrinter = hasActivePrinter,
                 onCopy = { text ->
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                     cm?.setPrimaryClip(ClipData.newPlainText("Rekap 7 Hari", text))
@@ -748,16 +805,20 @@ fun KasirScreen(
             )
         }
 
-        // Bluetooth Thermal Printer & Kiosk Settings Bottom Sheet
+        // Bluetooth & USB Thermal Printer & Kiosk Settings Bottom Sheet
         if (uiState.showPrinterSheet) {
             PrinterSettingsSheet(
+                printerMode = uiState.printerMode,
                 bluetoothStatus = uiState.bluetoothStatus,
                 pairedPrinters = uiState.pairedPrinters,
                 selectedPrinterAddress = uiState.selectedPrinterAddress,
+                usbPrinters = uiState.usbPrinters,
+                selectedUsbDeviceName = uiState.selectedUsbDeviceName,
                 paperWidth = uiState.paperWidth,
                 isPrinting = uiState.isPrinting,
                 hasKioskPin = uiState.hasKioskPin,
                 onDismiss = { viewModel.dismissPrinterSheet() },
+                onSelectPrinterMode = { mode -> viewModel.selectPrinterMode(mode) },
                 onRequestBluetoothPermission = {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
@@ -772,20 +833,41 @@ fun KasirScreen(
                     }
                 },
                 onRefreshPrinters = { viewModel.refreshPairedPrinters() },
+                onRefreshUsbPrinters = { viewModel.refreshUsbPrinters() },
                 onSelectPrinter = { printer -> viewModel.selectPrinter(printer) },
+                onSelectUsbPrinter = { usb -> viewModel.selectUsbPrinter(usb) },
                 onSelectPaperWidth = { width -> viewModel.selectPaperWidth(width) },
                 onTestPrint = { viewModel.printTestReceipt() },
                 onPrintPageThermal = {
                     val wv = webViewRef
                     if (wv != null) {
-                        KasirWebViewHelper.extractPageText(wv) { text ->
-                            viewModel.printThermalText(text)
+                        KasirWebViewHelper.extractPrintableHtml(wv) { html ->
+                            if (html.isNotBlank()) {
+                                KasirWebViewHelper.renderReceiptHtmlToEscPos(
+                                    context = context,
+                                    rawHtml = html,
+                                    paperWidth = uiState.paperWidth
+                                ) { res ->
+                                    res.fold(
+                                        onSuccess = { bytes -> viewModel.printThermalBytes(bytes) },
+                                        onFailure = {
+                                            KasirWebViewHelper.extractPageText(wv) { text ->
+                                                viewModel.printThermalText(text)
+                                            }
+                                        }
+                                    )
+                                }
+                            } else {
+                                KasirWebViewHelper.extractPageText(wv) { text ->
+                                    viewModel.printThermalText(text)
+                                }
+                            }
                         }
                     }
                 },
                 onPrintSystemPdf = {
                     viewModel.dismissPrinterSheet()
-                    webViewRef?.let { KasirWebViewHelper.printWebPage(context, it) }
+                    webViewRef?.let { KasirWebViewHelper.printWebPage(context, it, uiState.paperWidth) }
                 },
                 onSetOrChangePin = { viewModel.openSetPinDialog() },
                 onClearPin = { viewModel.clearKioskPin() },

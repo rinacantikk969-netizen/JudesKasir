@@ -6,6 +6,7 @@ import android.webkit.JsResult
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,6 +16,8 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -61,11 +64,15 @@ data class KasirUiState(
     val showPrinterSheet: Boolean = false,
     val showSetPinDialog: Boolean = false,
     val showUnlockKioskDialog: Boolean = false,
-    // Bluetooth thermal printer state
+    // Bluetooth & USB thermal printer state
+    val printerMode: PrinterConnectionMode = PrinterConnectionMode.BLUETOOTH,
     val bluetoothStatus: BluetoothLoadStatus = BluetoothLoadStatus.Ready,
     val pairedPrinters: List<PairedPrinter> = emptyList(),
     val selectedPrinterAddress: String? = null,
     val selectedPrinterName: String? = null,
+    val usbPrinters: List<UsbPrinterInfo> = emptyList(),
+    val selectedUsbDeviceName: String? = null,
+    val selectedUsbDisplayName: String? = null,
     val paperWidth: PaperWidth = PaperWidth.MM_58,
     val isPrinting: Boolean = false,
     // Store counter utility state
@@ -113,8 +120,13 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences(KasirConfig.PREFS_NAME, Context.MODE_PRIVATE)
     private val pinManager = KioskPinManager(prefs)
     private val printerManager = ThermalPrinterManager(appContext)
+    private val usbPrinterManager = UsbPrinterManager(appContext)
     private val networkMonitor = NetworkMonitor(appContext)
     private val batteryMonitor = BatteryMonitor(appContext)
+
+    private val rawEscPosBuffer = ByteArrayOutputStream()
+    private val rawEscPosLock = Any()
+    private var rawFlushJob: Job? = null
 
     private var pendingEnterKioskAfterPinSetup = false
     private var sawOfflineState = false
@@ -126,8 +138,13 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             hasKioskPin = pinManager.hasPin(),
             keepScreenOn = prefs.getBoolean(KasirConfig.KEY_KEEP_SCREEN_ON, true),
             isOnline = networkMonitor.isCurrentlyOnline(),
+            printerMode = PrinterConnectionMode.fromName(
+                prefs.getString(KasirConfig.KEY_PRINTER_MODE, null)
+            ),
             selectedPrinterAddress = prefs.getString(KasirConfig.KEY_PRINTER_ADDRESS, null),
             selectedPrinterName = prefs.getString(KasirConfig.KEY_PRINTER_NAME, null),
+            selectedUsbDeviceName = prefs.getString(KasirConfig.KEY_USB_DEVICE_NAME, null),
+            selectedUsbDisplayName = prefs.getString(KasirConfig.KEY_USB_DISPLAY_NAME, null),
             paperWidth = PaperWidth.fromMm(prefs.getInt(KasirConfig.KEY_PAPER_WIDTH, 58)),
             batteryStatus = batteryMonitor.currentStatus(),
             completedGuideSteps = prefs.getStringSet(KasirConfig.KEY_INSTALL_GUIDE_DONE, emptySet())
@@ -164,6 +181,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         refreshPairedPrinters()
+        refreshUsbPrinters()
         observeNetworkStatus()
         observeBatteryStatus()
         observeClockAndShift()
@@ -1034,9 +1052,18 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(shiftReminderDismissed = true) }
     }
 
-    // Printer settings & thermal printing
+    // Printer settings & thermal printing (Bluetooth SPP + USB OTG + Web Bridge)
+    fun hasActivePrinter(): Boolean {
+        val s = _uiState.value
+        return when (s.printerMode) {
+            PrinterConnectionMode.BLUETOOTH -> !s.selectedPrinterAddress.isNullOrBlank()
+            PrinterConnectionMode.USB -> !s.selectedUsbDeviceName.isNullOrBlank()
+        }
+    }
+
     fun openPrinterSheet() {
         refreshPairedPrinters()
+        refreshUsbPrinters()
         _uiState.update { it.copy(showPrinterSheet = true) }
     }
 
@@ -1044,20 +1071,55 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(showPrinterSheet = false) }
     }
 
+    fun selectPrinterMode(mode: PrinterConnectionMode) {
+        prefs.edit().putString(KasirConfig.KEY_PRINTER_MODE, mode.name).apply()
+        _uiState.update { it.copy(printerMode = mode) }
+        if (mode == PrinterConnectionMode.USB) {
+            refreshUsbPrinters()
+        } else {
+            refreshPairedPrinters()
+        }
+    }
+
     fun refreshPairedPrinters() {
         val (status, printers) = printerManager.loadPairedPrinters()
         _uiState.update { it.copy(bluetoothStatus = status, pairedPrinters = printers) }
     }
 
+    fun refreshUsbPrinters() {
+        val devices = usbPrinterManager.listUsbPrinters()
+        _uiState.update { it.copy(usbPrinters = devices) }
+    }
+
     fun selectPrinter(printer: PairedPrinter) {
         prefs.edit()
+            .putString(KasirConfig.KEY_PRINTER_MODE, PrinterConnectionMode.BLUETOOTH.name)
             .putString(KasirConfig.KEY_PRINTER_ADDRESS, printer.address)
             .putString(KasirConfig.KEY_PRINTER_NAME, printer.name)
             .apply()
         _uiState.update {
             it.copy(
+                printerMode = PrinterConnectionMode.BLUETOOTH,
                 selectedPrinterAddress = printer.address,
                 selectedPrinterName = printer.name
+            )
+        }
+    }
+
+    fun selectUsbPrinter(printer: UsbPrinterInfo) {
+        if (!printer.hasPermission) {
+            usbPrinterManager.requestPermission(printer.deviceName)
+        }
+        prefs.edit()
+            .putString(KasirConfig.KEY_PRINTER_MODE, PrinterConnectionMode.USB.name)
+            .putString(KasirConfig.KEY_USB_DEVICE_NAME, printer.deviceName)
+            .putString(KasirConfig.KEY_USB_DISPLAY_NAME, printer.displayName)
+            .apply()
+        _uiState.update {
+            it.copy(
+                printerMode = PrinterConnectionMode.USB,
+                selectedUsbDeviceName = printer.deviceName,
+                selectedUsbDisplayName = printer.displayName
             )
         }
     }
@@ -1067,19 +1129,112 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(paperWidth = width) }
     }
 
+    fun getSelectedPrinterBridgeJson(): String {
+        val s = _uiState.value
+        val activeBt = s.printerMode == PrinterConnectionMode.BLUETOOTH && !s.selectedPrinterAddress.isNullOrBlank()
+        val activeUsb = s.printerMode == PrinterConnectionMode.USB && !s.selectedUsbDeviceName.isNullOrBlank()
+        val usbMeta = s.usbPrinters.firstOrNull { it.deviceName == s.selectedUsbDeviceName }
+        return JSONObject()
+            .put("connected", activeBt || activeUsb)
+            .put("mode", s.printerMode.name)
+            .put(
+                "name",
+                when {
+                    activeUsb -> s.selectedUsbDisplayName ?: "Printer USB"
+                    activeBt -> s.selectedPrinterName ?: "Printer Bluetooth"
+                    else -> ""
+                }
+            )
+            .put(
+                "address",
+                when {
+                    activeUsb -> s.selectedUsbDeviceName.orEmpty()
+                    activeBt -> s.selectedPrinterAddress.orEmpty()
+                    else -> ""
+                }
+            )
+            .put("vendorId", usbMeta?.vendorId ?: 0x0416)
+            .put("productId", usbMeta?.productId ?: 0x5011)
+            .put("paperWidth", s.paperWidth.mm)
+            .toString()
+    }
+
+    fun handleWebBluetoothRequest(): Boolean {
+        refreshPairedPrinters()
+        val hasBt = !_uiState.value.selectedPrinterAddress.isNullOrBlank()
+        if (hasBt) {
+            selectPrinterMode(PrinterConnectionMode.BLUETOOTH)
+            return true
+        }
+        _uiState.update {
+            it.copy(
+                printerMode = PrinterConnectionMode.BLUETOOTH,
+                showPrinterSheet = true
+            )
+        }
+        _snackbarMessages.tryEmit(appContext.getString(R.string.printer_pick_bt_first))
+        return false
+    }
+
+    fun handleWebUsbRequest(): Boolean {
+        refreshUsbPrinters()
+        val hasUsb = !_uiState.value.selectedUsbDeviceName.isNullOrBlank()
+        if (hasUsb) {
+            selectPrinterMode(PrinterConnectionMode.USB)
+            return true
+        }
+        _uiState.update {
+            it.copy(
+                printerMode = PrinterConnectionMode.USB,
+                showPrinterSheet = true
+            )
+        }
+        _snackbarMessages.tryEmit(appContext.getString(R.string.printer_pick_usb_first))
+        return false
+    }
+
+    /**
+     * Buffers rapid chunked ESC/POS writes coming from the web app's Web Bluetooth /
+     * WebUSB API polyfill so the entire receipt goes out in a single connection.
+     */
+    fun enqueueRawEscPosBytes(chunk: ByteArray) {
+        synchronized(rawEscPosLock) {
+            rawEscPosBuffer.write(chunk)
+        }
+        rawFlushJob?.cancel()
+        rawFlushJob = viewModelScope.launch {
+            delay(180L)
+            val payload = synchronized(rawEscPosLock) {
+                val out = rawEscPosBuffer.toByteArray()
+                rawEscPosBuffer.reset()
+                out
+            }
+            if (payload.isNotEmpty()) {
+                sendThermalBytes(payload)
+            }
+        }
+    }
+
     fun printTestReceipt() {
-        val address = _uiState.value.selectedPrinterAddress
-        if (address.isNullOrBlank()) {
+        if (!hasActivePrinter()) {
             _snackbarMessages.tryEmit(appContext.getString(R.string.printer_not_selected))
             return
         }
         val bytes = EscPosFormatter.buildTestReceipt(_uiState.value.paperWidth)
-        sendThermalBytes(address, bytes)
+        sendThermalBytes(bytes)
+    }
+
+    fun printThermalBytes(bytes: ByteArray) {
+        if (!hasActivePrinter()) {
+            _snackbarMessages.tryEmit(appContext.getString(R.string.printer_not_selected))
+            openPrinterSheet()
+            return
+        }
+        sendThermalBytes(bytes)
     }
 
     fun printThermalText(rawText: String) {
-        val address = _uiState.value.selectedPrinterAddress
-        if (address.isNullOrBlank()) {
+        if (!hasActivePrinter()) {
             _snackbarMessages.tryEmit(appContext.getString(R.string.printer_not_selected))
             openPrinterSheet()
             return
@@ -1089,14 +1244,32 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val bytes = EscPosFormatter.buildTextReceipt(rawText, _uiState.value.paperWidth)
-        sendThermalBytes(address, bytes)
+        sendThermalBytes(bytes)
     }
 
-    private fun sendThermalBytes(address: String, bytes: ByteArray) {
+    private fun sendThermalBytes(bytes: ByteArray) {
         if (_uiState.value.isPrinting) return
+        val state = _uiState.value
         viewModelScope.launch {
             _uiState.update { it.copy(isPrinting = true) }
-            val result = printerManager.sendBytes(address, bytes)
+            val result = when (state.printerMode) {
+                PrinterConnectionMode.USB -> {
+                    val dev = state.selectedUsbDeviceName
+                    if (dev.isNullOrBlank()) {
+                        Result.failure(IllegalStateException("Pilih printer USB terlebih dahulu"))
+                    } else {
+                        usbPrinterManager.sendBytes(dev, bytes)
+                    }
+                }
+                PrinterConnectionMode.BLUETOOTH -> {
+                    val addr = state.selectedPrinterAddress
+                    if (addr.isNullOrBlank()) {
+                        Result.failure(IllegalStateException("Pilih printer Bluetooth terlebih dahulu"))
+                    } else {
+                        printerManager.sendBytes(addr, bytes)
+                    }
+                }
+            }
             _uiState.update { it.copy(isPrinting = false) }
             result.fold(
                 onSuccess = {

@@ -75,6 +75,17 @@
     <string name="printer_not_selected">Pilih printer thermal terlebih dahulu</string>
     <string name="printer_print_success">Struk berhasil dikirim ke printer</string>
     <string name="printer_print_failed">Gagal mencetak: %1$s</string>
+    <string name="printer_mode_label">Mode Koneksi</string>
+    <string name="printer_mode_bluetooth">Bluetooth</string>
+    <string name="printer_mode_usb">USB (OTG)</string>
+    <string name="printer_usb_section_title">Printer USB (OTG)</string>
+    <string name="printer_usb_empty">Belum ada printer USB terdeteksi. Hubungkan printer lewat kabel OTG lalu ketuk Segarkan Daftar.</string>
+    <string name="printer_usb_permission_needed">Ketuk untuk meminta izin akses USB</string>
+    <string name="printer_usb_ready">Siap dipakai</string>
+    <string name="printer_bridge_hint">Struk &amp; tombol Printer Bluetooth / USB di halaman web otomatis tersambung ke printer yang kamu pilih di sini.</string>
+    <string name="printer_pick_bt_first">Pilih printer Bluetooth terlebih dahulu lalu ketuk lagi tombol di halaman web</string>
+    <string name="printer_pick_usb_first">Hubungkan &amp; pilih printer USB terlebih dahulu lalu ketuk lagi tombol di halaman web</string>
+    <string name="printer_print_receipt_thermal">Cetak Struk Web</string>
 
     <string name="kiosk_section_title">Keamanan Mode Kiosk</string>
     <string name="kiosk_pin_configured">PIN Kiosk sudah aktif</string>

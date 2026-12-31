@@ -8,12 +8,15 @@ import com.example.kasir.ChecklistTask
 import com.example.kasir.DrawerHistoryCodec
 import com.example.kasir.DrawerHistoryEntry
 import com.example.kasir.EscPosFormatter
+import com.example.kasir.EscPosRasterEncoder
 import com.example.kasir.KasirConfig
+import com.example.kasir.KasirPrinterBridgeScript
 import com.example.kasir.KasirShortcut
 import com.example.kasir.CashierListCodec
 import com.example.kasir.PaperWidth
 import com.example.kasir.PettyCashCodec
 import com.example.kasir.PettyCashEntry
+import com.example.kasir.PrinterConnectionMode
 import com.example.kasir.SettingsBackupCodec
 import com.example.kasir.SettingsBackupData
 import com.example.kasir.ShiftNoteHistoryCodec
@@ -622,5 +625,87 @@ class KasirLogicTest {
         val empty = WeeklyRecapBuilder.build(emptyList(), emptyList(), "31/12/2026 22:00")
         assertNull(empty.totalVariance)
         assertTrue(empty.reportText.contains("Belum ada data kas sistem"))
+    }
+
+    @Test
+    fun `printer connection mode resolves case insensitively and defaults to bluetooth`() {
+        assertEquals(PrinterConnectionMode.USB, PrinterConnectionMode.fromName("USB"))
+        assertEquals(PrinterConnectionMode.USB, PrinterConnectionMode.fromName("usb"))
+        assertEquals(PrinterConnectionMode.BLUETOOTH, PrinterConnectionMode.fromName("bluetooth"))
+        assertEquals(PrinterConnectionMode.BLUETOOTH, PrinterConnectionMode.fromName("BLUETOOTH"))
+        assertEquals(PrinterConnectionMode.BLUETOOTH, PrinterConnectionMode.fromName("wifi"))
+        assertEquals(PrinterConnectionMode.BLUETOOTH, PrinterConnectionMode.fromName(null))
+    }
+
+    @Test
+    fun `escpos raster encoder outputs valid GS v 0 bands and packed bits`() {
+        val bytes = EscPosRasterEncoder.encodeMonochrome(
+            widthPx = 8,
+            heightPx = 3,
+            isBlack = { x, y ->
+                when (y) {
+                    0 -> x == 0 || x == 7 // 10000001 = 0x81
+                    1 -> x in 0..3        // 11110000 = 0xF0
+                    else -> false         // 00000000 = 0x00
+                }
+            },
+            bandHeight = 2
+        )
+        // Prefix: ESC @ (1B 40), ESC a 1 (1B 61 01)
+        assertEquals(0x1B.toByte(), bytes[0])
+        assertEquals(0x40.toByte(), bytes[1])
+        assertEquals(0x1B.toByte(), bytes[2])
+        assertEquals(0x61.toByte(), bytes[3])
+        assertEquals(0x01.toByte(), bytes[4])
+
+        // Band 1: GS v 0 00 xL=1 xH=0 yL=2 yH=0 + 2 rows (0x81, 0xF0)
+        assertEquals(0x1D.toByte(), bytes[5])
+        assertEquals(0x76.toByte(), bytes[6])
+        assertEquals(0x30.toByte(), bytes[7])
+        assertEquals(0x00.toByte(), bytes[8])
+        assertEquals(1.toByte(), bytes[9])
+        assertEquals(0.toByte(), bytes[10])
+        assertEquals(2.toByte(), bytes[11])
+        assertEquals(0.toByte(), bytes[12])
+        assertEquals(0x81.toByte(), bytes[13])
+        assertEquals(0xF0.toByte(), bytes[14])
+
+        // Band 2: GS v 0 00 xL=1 xH=0 yL=1 yH=0 + 1 row (0x00)
+        assertEquals(0x1D.toByte(), bytes[15])
+        assertEquals(0x76.toByte(), bytes[16])
+        assertEquals(0x30.toByte(), bytes[17])
+        assertEquals(0x00.toByte(), bytes[18])
+        assertEquals(1.toByte(), bytes[19])
+        assertEquals(0.toByte(), bytes[20])
+        assertEquals(1.toByte(), bytes[21])
+        assertEquals(0.toByte(), bytes[22])
+        assertEquals(0x00.toByte(), bytes[23])
+
+        // Footer: ESC d 4 GS V B 0 (7 bytes)
+        assertEquals(31, bytes.size)
+        assertEquals(0x1B.toByte(), bytes[24])
+        assertEquals(0x64.toByte(), bytes[25])
+    }
+
+    @Test
+    fun `printer bridge script wraps receipt html with thermal paper width styling`() {
+        val fullDoc = "<html><head><title>Struk</title></head><body><p>Bakmie Judes</p></body></html>"
+        val wrapped58 = KasirPrinterBridgeScript.wrapReceiptHtml(fullDoc, 58)
+        assertTrue(wrapped58.contains("size: 58mm auto"))
+        assertTrue(wrapped58.contains("width: 54mm"))
+        assertTrue(wrapped58.contains("<title>Struk</title>"))
+        assertTrue(wrapped58.contains("judes-thermal-override"))
+
+        val fragment = "<div class='struk'>Total Rp31.000</div>"
+        val wrapped80 = KasirPrinterBridgeScript.wrapReceiptHtml(fragment, 80)
+        assertTrue(wrapped80.startsWith("<!DOCTYPE html>"))
+        assertTrue(wrapped80.contains("size: 80mm auto"))
+        assertTrue(wrapped80.contains("width: 76mm"))
+        assertTrue(wrapped80.contains("Total Rp31.000"))
+
+        val noHeadDoc = "<html><body><div>Struk Sederhana</div></body></html>"
+        val wrappedNoHead = KasirPrinterBridgeScript.wrapReceiptHtml(noHeadDoc, 58)
+        assertTrue(wrappedNoHead.contains("<head><style id=\"judes-thermal-override\">"))
+        assertTrue(wrappedNoHead.contains("Struk Sederhana"))
     }
 }

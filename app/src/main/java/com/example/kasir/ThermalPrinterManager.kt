@@ -26,9 +26,27 @@ enum class PaperWidth(val mm: Int, val charsPerLine: Int) {
     }
 }
 
+enum class PrinterConnectionMode {
+    BLUETOOTH,
+    USB;
+
+    companion object {
+        fun fromName(name: String?): PrinterConnectionMode =
+            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: BLUETOOTH
+    }
+}
+
 data class PairedPrinter(
     val name: String,
     val address: String
+)
+
+data class UsbPrinterInfo(
+    val deviceName: String,
+    val displayName: String,
+    val vendorId: Int,
+    val productId: Int,
+    val hasPermission: Boolean
 )
 
 sealed interface BluetoothLoadStatus {
@@ -146,6 +164,80 @@ object EscPosFormatter {
     }
 }
 
+object EscPosRasterEncoder {
+    private val INIT = byteArrayOf(0x1B, 0x40)
+    private val ALIGN_CENTER = byteArrayOf(0x1B, 0x61, 0x01)
+    private val FEED_AND_CUT = byteArrayOf(0x1B, 0x64, 0x04, 0x1D, 0x56, 0x42, 0x00)
+
+    /**
+     * Converts a 1-bit monochrome bitmap width/height + luminance array (0 = black, 255 = white)
+     * into ESC/POS GS v 0 raster graphics bands so web HTML receipts print pixel-identically.
+     */
+    fun encodeMonochrome(
+        widthPx: Int,
+        heightPx: Int,
+        isBlack: (x: Int, y: Int) -> Boolean,
+        bandHeight: Int = 256
+    ): ByteArray {
+        val safeWidth = widthPx.coerceAtLeast(8)
+        val widthBytes = (safeWidth + 7) / 8
+        val out = ByteArrayOutputStream()
+        out.write(INIT)
+        out.write(ALIGN_CENTER)
+
+        var yStart = 0
+        while (yStart < heightPx) {
+            val sliceHeight = minOf(bandHeight, heightPx - yStart)
+            // GS v 0 m xL xH yL yH
+            out.write(
+                byteArrayOf(
+                    0x1D, 0x76, 0x30, 0x00,
+                    (widthBytes and 0xFF).toByte(),
+                    ((widthBytes shr 8) and 0xFF).toByte(),
+                    (sliceHeight and 0xFF).toByte(),
+                    ((sliceHeight shr 8) and 0xFF).toByte()
+                )
+            )
+            for (y in yStart until (yStart + sliceHeight)) {
+                for (bx in 0 until widthBytes) {
+                    var b = 0
+                    for (bit in 0 until 8) {
+                        val x = bx * 8 + bit
+                        if (x < safeWidth && isBlack(x, y)) {
+                            b = b or (1 shl (7 - bit))
+                        }
+                    }
+                    out.write(b)
+                }
+            }
+            yStart += sliceHeight
+        }
+
+        out.write(FEED_AND_CUT)
+        return out.toByteArray()
+    }
+
+    fun encodeBitmap(bitmap: android.graphics.Bitmap, threshold: Int = 185): ByteArray {
+        val width = bitmap.width
+        val height = bitmap.height
+        val pixels = IntArray(width * height)
+        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+        return encodeMonochrome(width, height, isBlack = { x, y ->
+            val argb = pixels[y * width + x]
+            val a = (argb ushr 24) and 0xFF
+            if (a < 128) {
+                false
+            } else {
+                val r = (argb ushr 16) and 0xFF
+                val g = (argb ushr 8) and 0xFF
+                val b = argb and 0xFF
+                val luminance = (r * 299 + g * 587 + b * 114) / 1000
+                luminance < threshold
+            }
+        })
+    }
+}
+
 class ThermalPrinterManager(private val context: Context) {
 
     private val bluetoothAdapter: BluetoothAdapter? by lazy {
@@ -202,18 +294,31 @@ class ThermalPrinterManager(private val context: Context) {
 
             var socket: android.bluetooth.BluetoothSocket? = null
             try {
+                try {
+                    adapter.cancelDiscovery()
+                } catch (_: SecurityException) {
+                }
                 val device = adapter.getRemoteDevice(address)
-                socket = device.createRfcommSocketToServiceRecord(SPP_UUID)
-                socket.connect()
+                socket = connectWithFallbacks(device)
                 socket.outputStream.use { stream ->
-                    stream.write(bytes)
-                    stream.flush()
-                    // Brief pause so slower thermal buffers receive all bytes before close
-                    Thread.sleep(250)
+                    var offset = 0
+                    while (offset < bytes.size) {
+                        val chunkEnd = minOf(offset + CHUNK_SIZE_BYTES, bytes.size)
+                        stream.write(bytes, offset, chunkEnd - offset)
+                        stream.flush()
+                        offset = chunkEnd
+                        if (offset < bytes.size) {
+                            Thread.sleep(CHUNK_DELAY_MS)
+                        }
+                    }
+                    // Brief pause so slower thermal buffers finish draining before socket close
+                    Thread.sleep(TAIL_DELAY_MS)
                 }
                 Result.success(Unit)
             } catch (e: Exception) {
-                Result.failure(e)
+                val msg = e.message?.takeIf { it.isNotBlank() }
+                    ?: "Pastikan printer menyala, dekat, dan sudah di-pair di Bluetooth HP"
+                Result.failure(IllegalStateException(msg, e))
             } finally {
                 try {
                     socket?.close()
@@ -222,7 +327,41 @@ class ThermalPrinterManager(private val context: Context) {
             }
         }
 
+    @SuppressLint("MissingPermission")
+    private fun connectWithFallbacks(device: android.bluetooth.BluetoothDevice): android.bluetooth.BluetoothSocket {
+        val attempts: List<() -> android.bluetooth.BluetoothSocket> = listOf(
+            { device.createRfcommSocketToServiceRecord(SPP_UUID) },
+            { device.createInsecureRfcommSocketToServiceRecord(SPP_UUID) },
+            {
+                val method = device.javaClass.getMethod(
+                    "createRfcommSocket",
+                    Int::class.javaPrimitiveType
+                )
+                method.invoke(device, 1) as android.bluetooth.BluetoothSocket
+            }
+        )
+        var lastError: Exception? = null
+        for (factory in attempts) {
+            var candidate: android.bluetooth.BluetoothSocket? = null
+            try {
+                candidate = factory()
+                candidate.connect()
+                return candidate
+            } catch (e: Exception) {
+                lastError = e
+                try {
+                    candidate?.close()
+                } catch (_: Exception) {
+                }
+            }
+        }
+        throw lastError ?: IllegalStateException("Gagal tersambung ke printer Bluetooth")
+    }
+
     private companion object {
         val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
+        const val CHUNK_SIZE_BYTES = 1024
+        const val CHUNK_DELAY_MS = 12L
+        const val TAIL_DELAY_MS = 280L
     }
 }

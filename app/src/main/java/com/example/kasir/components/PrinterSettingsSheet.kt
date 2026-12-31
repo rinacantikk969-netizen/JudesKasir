@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BluetoothDisabled
@@ -25,9 +26,9 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PictureAsPdf
-import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SettingsBluetooth
+import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -60,21 +61,29 @@ import com.example.R
 import com.example.kasir.BluetoothLoadStatus
 import com.example.kasir.PairedPrinter
 import com.example.kasir.PaperWidth
+import com.example.kasir.PrinterConnectionMode
+import com.example.kasir.UsbPrinterInfo
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PrinterSettingsSheet(
+    printerMode: PrinterConnectionMode,
     bluetoothStatus: BluetoothLoadStatus,
     pairedPrinters: List<PairedPrinter>,
     selectedPrinterAddress: String?,
+    usbPrinters: List<UsbPrinterInfo>,
+    selectedUsbDeviceName: String?,
     paperWidth: PaperWidth,
     isPrinting: Boolean,
     hasKioskPin: Boolean,
     onDismiss: () -> Unit,
+    onSelectPrinterMode: (PrinterConnectionMode) -> Unit,
     onRequestBluetoothPermission: () -> Unit,
     onOpenBluetoothSettings: () -> Unit,
     onRefreshPrinters: () -> Unit,
+    onRefreshUsbPrinters: () -> Unit,
     onSelectPrinter: (PairedPrinter) -> Unit,
+    onSelectUsbPrinter: (UsbPrinterInfo) -> Unit,
     onSelectPaperWidth: (PaperWidth) -> Unit,
     onTestPrint: () -> Unit,
     onPrintPageThermal: () -> Unit,
@@ -83,6 +92,10 @@ fun PrinterSettingsSheet(
     onClearPin: () -> Unit,
     onStartKioskMode: () -> Unit
 ) {
+    val hasActivePrinter = when (printerMode) {
+        PrinterConnectionMode.BLUETOOTH -> !selectedPrinterAddress.isNullOrBlank()
+        PrinterConnectionMode.USB -> !selectedUsbDeviceName.isNullOrBlank()
+    }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var confirmClearPin by remember { mutableStateOf(false) }
 
@@ -155,22 +168,99 @@ fun PrinterSettingsSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            // Paired Bluetooth printers header
+            // Bridge note explaining automatic sync with the web app's Bluetooth/USB buttons & receipt format
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.printer_bridge_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Connection mode selector: Bluetooth vs USB OTG
+            Text(
+                text = stringResource(R.string.printer_mode_label),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                FilterChip(
+                    selected = printerMode == PrinterConnectionMode.BLUETOOTH,
+                    onClick = { onSelectPrinterMode(PrinterConnectionMode.BLUETOOTH) },
+                    label = { Text(stringResource(R.string.printer_mode_bluetooth)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Bluetooth,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("printer_mode_bluetooth")
+                )
+                FilterChip(
+                    selected = printerMode == PrinterConnectionMode.USB,
+                    onClick = { onSelectPrinterMode(PrinterConnectionMode.USB) },
+                    label = { Text(stringResource(R.string.printer_mode_usb)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Usb,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("printer_mode_usb")
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Active printer list header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = stringResource(R.string.printer_section_title),
+                    text = stringResource(
+                        if (printerMode == PrinterConnectionMode.USB) R.string.printer_usb_section_title
+                        else R.string.printer_section_title
+                    ),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Row {
                     TextButton(
-                        onClick = onRefreshPrinters,
+                        onClick = {
+                            if (printerMode == PrinterConnectionMode.USB) onRefreshUsbPrinters()
+                            else onRefreshPrinters()
+                        },
                         modifier = Modifier.testTag("printer_refresh_button")
                     ) {
                         Icon(
@@ -185,6 +275,91 @@ fun PrinterSettingsSheet(
             }
 
             Spacer(modifier = Modifier.height(6.dp))
+
+            if (printerMode == PrinterConnectionMode.USB) {
+                if (usbPrinters.isEmpty()) {
+                    StatusInfoCard(
+                        icon = Icons.Rounded.Usb,
+                        message = stringResource(R.string.printer_usb_empty)
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        usbPrinters.forEach { usb ->
+                            val isSelected = usb.deviceName == selectedUsbDeviceName
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .border(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.outlineVariant,
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
+                                    .clickable { onSelectUsbPrinter(usb) }
+                                    .testTag("usb_printer_item_${usb.vendorId}_${usb.productId}"),
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (isSelected) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.surfaceContainerHigh
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Usb,
+                                            contentDescription = null,
+                                            tint = if (isSelected) Color.White
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = usb.displayName,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = stringResource(
+                                                if (usb.hasPermission) R.string.printer_usb_ready
+                                                else R.string.printer_usb_permission_needed
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = stringResource(R.string.printer_selected),
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
 
             when (bluetoothStatus) {
                 BluetoothLoadStatus.Unsupported -> {
@@ -314,12 +489,14 @@ fun PrinterSettingsSheet(
                 }
             }
 
+            } // end else (Bluetooth mode)
+
             Spacer(modifier = Modifier.height(14.dp))
 
             // Print actions
             Button(
                 onClick = onTestPrint,
-                enabled = !isPrinting && selectedPrinterAddress != null,
+                enabled = !isPrinting && hasActivePrinter,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
@@ -339,7 +516,7 @@ fun PrinterSettingsSheet(
                     Text(stringResource(R.string.printer_printing))
                 } else {
                     Icon(
-                        imageVector = Icons.Rounded.ReceiptLong,
+                        imageVector = Icons.AutoMirrored.Rounded.ReceiptLong,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
@@ -356,7 +533,7 @@ fun PrinterSettingsSheet(
             ) {
                 OutlinedButton(
                     onClick = onPrintPageThermal,
-                    enabled = !isPrinting && selectedPrinterAddress != null,
+                    enabled = !isPrinting && hasActivePrinter,
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
