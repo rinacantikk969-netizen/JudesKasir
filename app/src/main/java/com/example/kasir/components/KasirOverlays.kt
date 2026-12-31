@@ -1,5 +1,6 @@
 package com.example.kasir.components
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -113,18 +114,19 @@ fun KasirLoadingOverlay(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.primary),
-                    contentAlignment = Alignment.Center
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    shadowElevation = 3.dp,
+                    modifier = Modifier.size(54.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.LocalFireDepartment,
+                    Image(
+                        painter = painterResource(R.drawable.ic_kasir_user_icon),
                         contentDescription = stringResource(R.string.cd_brand_logo),
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp)
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(RoundedCornerShape(14.dp))
                     )
                 }
                 Column {

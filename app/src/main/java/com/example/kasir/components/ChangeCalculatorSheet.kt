@@ -40,12 +40,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.kasir.ChangeBreakdownHelper
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -59,6 +62,7 @@ fun ChangeCalculatorSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptics = LocalHapticFeedback.current
     var activeField by remember { mutableStateOf(CalcField.TOTAL) }
     var totalAmount by remember { mutableLongStateOf(0L) }
     var cashReceived by remember { mutableLongStateOf(0L) }
@@ -218,38 +222,56 @@ fun ChangeCalculatorSheet(
                 shape = RoundedCornerShape(16.dp),
                 color = resultBg
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
                 ) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        if (diff >= 0L && totalAmount > 0L) {
-                            Icon(
-                                imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = null,
-                                tint = resultFg,
-                                modifier = Modifier.size(20.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (diff >= 0L && totalAmount > 0L) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = resultFg,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Text(
+                                text = resultLabel,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = resultFg
                             )
                         }
                         Text(
-                            text = resultLabel,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = resultFg
+                            text = resultAmount,
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = resultFg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Text(
-                        text = resultAmount,
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = resultFg,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (diff > 0L) {
+                        val breakdown = remember(diff) {
+                            ChangeBreakdownHelper.formatCompact(ChangeBreakdownHelper.breakdown(diff))
+                        }
+                        if (breakdown.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "${stringResource(R.string.calc_breakdown_label)} $breakdown",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = resultFg.copy(alpha = 0.88f),
+                                modifier = Modifier.testTag("calc_breakdown_text")
+                            )
+                        }
+                    }
                 }
             }
 
@@ -266,6 +288,7 @@ fun ChangeCalculatorSheet(
                 QuickNominalChip(
                     label = stringResource(R.string.calc_exact_chip),
                     onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         cashReceived = totalAmount
                         activeField = CalcField.CASH
                     },
@@ -275,6 +298,7 @@ fun ChangeCalculatorSheet(
                     QuickNominalChip(
                         label = "${nominal / 1_000}rb",
                         onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             cashReceived = nominal
                             activeField = CalcField.CASH
                         },
@@ -284,6 +308,7 @@ fun ChangeCalculatorSheet(
                 QuickNominalChip(
                     label = stringResource(R.string.calc_reset_all),
                     onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         totalAmount = 0L
                         cashReceived = 0L
                         activeField = CalcField.TOTAL
@@ -312,6 +337,7 @@ fun ChangeCalculatorSheet(
                             val isDel = key == "DEL"
                             Surface(
                                 onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     if (isDel) backspace() else appendDigits(key)
                                 },
                                 shape = RoundedCornerShape(14.dp),

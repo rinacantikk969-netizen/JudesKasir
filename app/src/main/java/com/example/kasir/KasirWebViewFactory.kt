@@ -52,6 +52,7 @@ object KasirWebViewHelper {
         context: Context,
         initialUrl: String = KasirConfig.KASIR_URL,
         useSoftwareLayer: Boolean = false,
+        textZoom: Int = 100,
         onPageStarted: (String?) -> Unit,
         onProgressChanged: (Int) -> Unit,
         onPageFinished: (String?, String?, Boolean) -> Unit,
@@ -94,7 +95,7 @@ object KasirWebViewHelper {
             setSupportZoom(false)
             displayZoomControls = false
             builtInZoomControls = false
-            textZoom = 100
+            this.textZoom = textZoom.coerceIn(85, 125)
             cacheMode = WebSettings.LOAD_DEFAULT
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             mediaPlaybackRequiresUserGesture = false

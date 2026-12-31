@@ -44,6 +44,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,6 +84,7 @@ fun PrinterSettingsSheet(
     onStartKioskMode: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var confirmClearPin by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -452,7 +457,7 @@ fun PrinterSettingsSheet(
                         }
                         if (hasKioskPin) {
                             OutlinedButton(
-                                onClick = onClearPin,
+                                onClick = { confirmClearPin = true },
                                 modifier = Modifier
                                     .height(48.dp)
                                     .testTag("kiosk_clear_pin_button"),
@@ -489,6 +494,19 @@ fun PrinterSettingsSheet(
                 }
             }
         }
+    }
+
+    if (confirmClearPin) {
+        KasirConfirmDialog(
+            title = stringResource(R.string.confirm_clear_pin_title),
+            message = stringResource(R.string.confirm_clear_pin_msg),
+            confirmLabel = stringResource(R.string.confirm_delete_button),
+            onConfirm = {
+                confirmClearPin = false
+                onClearPin()
+            },
+            onDismiss = { confirmClearPin = false }
+        )
     }
 }
 

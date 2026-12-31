@@ -2,6 +2,10 @@ package com.example.kasir
 
 import android.Manifest
 import android.app.Activity
+import android.app.DownloadManager
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -41,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
@@ -49,17 +54,33 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
+import com.example.kasir.components.CashDrawerSheet
+import com.example.kasir.components.CashierProfileDialog
 import com.example.kasir.components.ChangeCalculatorSheet
 import com.example.kasir.components.ExitFullscreenPill
 import com.example.kasir.components.ExitKioskPill
+import com.example.kasir.components.FullscreenCalculatorFab
+import com.example.kasir.components.InstallGuideSheet
+import com.example.kasir.components.KasirConfirmDialog
 import com.example.kasir.components.KasirErrorOverlay
 import com.example.kasir.components.KasirJsDialog
 import com.example.kasir.components.KasirLoadingOverlay
+import com.example.kasir.components.KasirToolboxSheet
 import com.example.kasir.components.KasirTopBar
+import com.example.kasir.components.LowBatteryAlertBanner
 import com.example.kasir.components.NetworkStatusBanner
+import com.example.kasir.components.PettyCashSheet
 import com.example.kasir.components.PrinterSettingsSheet
 import com.example.kasir.components.SetKioskPinDialog
+import com.example.kasir.components.SettingsBackupDialog
+import com.example.kasir.components.ShiftChecklistSheet
+import com.example.kasir.components.ShiftEndingAlertBanner
+import com.example.kasir.components.ShiftNotesSheet
+import com.example.kasir.components.ShiftRecapSheet
+import com.example.kasir.components.ShiftScheduleDialog
+import com.example.kasir.components.TextZoomDialog
 import com.example.kasir.components.UnlockKioskDialog
+import com.example.kasir.components.WeeklyRecapSheet
 
 @Composable
 fun KasirScreen(
@@ -76,6 +97,11 @@ fun KasirScreen(
 
     val hideTopBar = uiState.isFullscreen || uiState.isKioskLocked
     val activeShortcut = remember(uiState.currentUrl) { KasirShortcut.fromUrl(uiState.currentUrl) }
+
+    // Apply persisted WebView text zoom live whenever changed
+    LaunchedEffect(uiState.textZoom, webViewRef) {
+        webViewRef?.settings?.textZoom = uiState.textZoom.coerceIn(85, 125)
+    }
 
     // Keep screen awake during busy cashier shifts when enabled
     LaunchedEffect(uiState.keepScreenOn, activity) {
@@ -184,9 +210,10 @@ fun KasirScreen(
                     isOnline = uiState.isOnline,
                     activeShortcut = activeShortcut,
                     batteryStatus = uiState.batteryStatus,
+                    shiftLabel = uiState.shiftLabel,
+                    clockText = uiState.clockText,
                     hasSelectedPrinter = !uiState.selectedPrinterAddress.isNullOrBlank(),
                     paperWidth = uiState.paperWidth,
-                    keepScreenOn = uiState.keepScreenOn,
                     onBack = {
                         webViewRef?.let { webView ->
                             if (webView.canGoBack()) {
@@ -204,26 +231,10 @@ fun KasirScreen(
                         webViewRef?.reload()
                     },
                     onOpenCalculator = { viewModel.openCalculatorSheet() },
+                    onOpenShiftSchedule = { viewModel.openShiftScheduleDialog() },
                     onOpenPrinterSheet = { viewModel.openPrinterSheet() },
-                    onPrintPdf = {
-                        webViewRef?.let { KasirWebViewHelper.printWebPage(context, it) }
-                    },
                     onEnterFullscreen = { viewModel.toggleFullscreen() },
-                    onEnterKiosk = { viewModel.requestEnterKioskMode() },
-                    onToggleKeepScreenOn = { viewModel.toggleKeepScreenOn() },
-                    onClearCache = {
-                        webViewRef?.clearCache(true)
-                        Toast.makeText(
-                            context,
-                            context.getString(R.string.toast_cache_cleared),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        viewModel.onRetryStarted()
-                        webViewRef?.reload()
-                    },
-                    onOpenInBrowser = {
-                        KasirWebViewHelper.openExternalUrl(context, uiState.currentUrl)
-                    }
+                    onOpenToolbox = { viewModel.openToolboxSheet() }
                 )
             }
 
@@ -232,6 +243,22 @@ fun KasirScreen(
                 isOnline = uiState.isOnline,
                 showReconnectedBanner = uiState.showReconnectedBanner,
                 modifier = if (hideTopBar) Modifier.statusBarsPadding() else Modifier
+            )
+
+            // Soft low-battery warning banner (<= 20% and unplugged)
+            LowBatteryAlertBanner(
+                visible = uiState.batteryStatus.isLow && !uiState.lowBatteryDismissed,
+                percent = uiState.batteryStatus.percent,
+                onDismiss = { viewModel.dismissLowBatteryAlert() }
+            )
+
+            // End-of-shift reminder banner during last 15 minutes before handover
+            ShiftEndingAlertBanner(
+                visible = uiState.isNearShiftEnd && !uiState.shiftReminderDismissed,
+                shiftLabel = uiState.shiftLabel,
+                onOpenDrawer = { viewModel.openCashDrawerSheet() },
+                onOpenChecklist = { viewModel.openChecklistSheet() },
+                onDismiss = { viewModel.dismissShiftReminder() }
             )
 
             Box(
@@ -257,6 +284,7 @@ fun KasirScreen(
                                 context = ctx,
                                 initialUrl = uiState.currentUrl,
                                 useSoftwareLayer = uiState.useSoftwareLayer,
+                                textZoom = uiState.textZoom,
                                 onPageStarted = viewModel::onPageStarted,
                                 onProgressChanged = viewModel::onProgressChanged,
                                 onPageFinished = viewModel::onPageFinished,
@@ -363,6 +391,23 @@ fun KasirScreen(
             )
         }
 
+        // Quick calculator shortcut FAB visible in fullscreen & kiosk modes
+        AnimatedVisibility(
+            visible = hideTopBar,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .then(
+                    if (uiState.isKioskLocked) Modifier else Modifier.navigationBarsPadding()
+                )
+                .padding(end = 16.dp, bottom = 18.dp)
+        ) {
+            FullscreenCalculatorFab(
+                onClick = { viewModel.openCalculatorSheet() }
+            )
+        }
+
         // Snackbar host for printing and kiosk feedback
         SnackbarHost(
             hostState = snackbarHostState,
@@ -376,6 +421,330 @@ fun KasirScreen(
         if (uiState.showCalculatorSheet) {
             ChangeCalculatorSheet(
                 onDismiss = { viewModel.dismissCalculatorSheet() }
+            )
+        }
+
+        // End-of-shift Cash Drawer Counter bottom sheet (with 7-day history & WhatsApp share)
+        if (uiState.showCashDrawerSheet) {
+            val pettyTodayTotal = remember(uiState.pettyCashHistory, uiState.checklistDate) {
+                uiState.pettyCashHistory
+                    .filter { it.dateIso == uiState.checklistDate }
+                    .sumOf { it.amount }
+            }
+            CashDrawerSheet(
+                shiftLabel = uiState.shiftLabel,
+                activeCashierName = uiState.activeCashierName,
+                pettyCashTodayTotal = pettyTodayTotal,
+                defaultModalAmount = uiState.defaultModalAmount,
+                hasSelectedPrinter = !uiState.selectedPrinterAddress.isNullOrBlank(),
+                historyEntries = uiState.drawerHistory,
+                onSaveDefaultModal = { amount ->
+                    viewModel.saveDefaultModalAmount(amount)
+                },
+                onCopySummary = { summary ->
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("Rekap Laci", summary))
+                    viewModel.showMessage(context.getString(R.string.drawer_copied_toast))
+                },
+                onShareWhatsApp = { summary ->
+                    KasirShareHelper.shareTextToWhatsApp(context, summary)
+                },
+                onPrintSummary = { summary ->
+                    viewModel.printThermalText(summary)
+                },
+                onSaveHistory = { total, modal, net, summary, expected, variance ->
+                    viewModel.saveDrawerHistory(total, modal, net, summary, expected, variance)
+                },
+                onDeleteHistory = { entryId ->
+                    viewModel.deleteDrawerHistory(entryId)
+                },
+                onDismiss = { viewModel.dismissCashDrawerSheet() }
+            )
+        }
+
+        // Daily Opening & Closing Store Checklist bottom sheet (customizable SOP items)
+        if (uiState.showChecklistSheet) {
+            ShiftChecklistSheet(
+                dateLabel = uiState.checklistDate,
+                openItems = uiState.openItems,
+                closeItems = uiState.closeItems,
+                openCompleted = uiState.openChecksCompleted,
+                closeCompleted = uiState.closeChecksCompleted,
+                onToggleItem = { isOpening, id -> viewModel.toggleChecklistItem(isOpening, id) },
+                onAddItem = { isOpening, title -> viewModel.addChecklistItem(isOpening, title) },
+                onDeleteItem = { isOpening, id -> viewModel.deleteChecklistItem(isOpening, id) },
+                onRestoreDefaults = { isOpening -> viewModel.restoreDefaultChecklistItems(isOpening) },
+                onResetTab = { isOpening -> viewModel.resetChecklistTab(isOpening) },
+                onDismiss = { viewModel.dismissChecklistSheet() }
+            )
+        }
+
+        // Grouped Toolbox Hub bottom sheet
+        if (uiState.showToolboxSheet) {
+            val openIds = uiState.openItems.map { it.id }.toSet()
+            val closeIds = uiState.closeItems.map { it.id }.toSet()
+            val pettyTodayCount = remember(uiState.pettyCashHistory, uiState.checklistDate) {
+                uiState.pettyCashHistory.count { it.dateIso == uiState.checklistDate }
+            }
+            KasirToolboxSheet(
+                shiftLabel = uiState.shiftLabel,
+                activeCashierName = uiState.activeCashierName,
+                textZoom = uiState.textZoom,
+                hasSelectedPrinter = !uiState.selectedPrinterAddress.isNullOrBlank(),
+                paperWidth = uiState.paperWidth,
+                keepScreenOn = uiState.keepScreenOn,
+                drawerHistoryCount = uiState.drawerHistory.size,
+                pettyCashTodayCount = pettyTodayCount,
+                openDone = uiState.openChecksCompleted.count { it in openIds },
+                openTotal = uiState.openItems.size,
+                closeDone = uiState.closeChecksCompleted.count { it in closeIds },
+                closeTotal = uiState.closeItems.size,
+                onOpenCalculator = { viewModel.openCalculatorSheet() },
+                onOpenCashDrawer = { viewModel.openCashDrawerSheet() },
+                onOpenPettyCash = { viewModel.openPettyCashSheet() },
+                onOpenCashierProfile = { viewModel.openCashierDialog() },
+                onOpenChecklist = { viewModel.openChecklistSheet() },
+                onOpenShiftNotes = { viewModel.openShiftNotesSheet() },
+                onOpenShiftRecap = { viewModel.openShiftRecapSheet() },
+                onOpenWeeklyRecap = { viewModel.openWeeklyRecapSheet() },
+                onOpenShiftSchedule = { viewModel.openShiftScheduleDialog() },
+                onOpenTextZoom = { viewModel.openTextZoomDialog() },
+                onOpenPrinterSheet = { viewModel.openPrinterSheet() },
+                onEnterKiosk = { viewModel.requestEnterKioskMode() },
+                onEnterFullscreen = { viewModel.toggleFullscreen() },
+                onToggleKeepScreenOn = { viewModel.toggleKeepScreenOn() },
+                onPrintPdf = {
+                    webViewRef?.let { KasirWebViewHelper.printWebPage(context, it) }
+                },
+                onOpenInstallGuide = { viewModel.openInstallGuideSheet() },
+                onOpenBackupDialog = { viewModel.openBackupDialog() },
+                onOpenInBrowser = {
+                    KasirWebViewHelper.openExternalUrl(context, uiState.currentUrl)
+                },
+                onRequestClearCache = { viewModel.requestClearCacheConfirm() },
+                onDismiss = { viewModel.dismissToolboxSheet() }
+            )
+        }
+
+        // Daily petty cash tracker bottom sheet
+        if (uiState.showPettyCashSheet) {
+            PettyCashSheet(
+                todayDateIso = uiState.checklistDate,
+                entries = uiState.pettyCashHistory,
+                onAddEntry = { note, amount -> viewModel.addPettyCashEntry(note, amount) },
+                onDeleteEntry = { id -> viewModel.deletePettyCashEntry(id) },
+                onDismiss = { viewModel.dismissPettyCashSheet() }
+            )
+        }
+
+        // Active cashier selector & roster dialog
+        if (uiState.showCashierDialog) {
+            CashierProfileDialog(
+                savedCashiers = uiState.savedCashiers,
+                activeCashier = uiState.activeCashierName,
+                onSelectCashier = { name -> viewModel.selectActiveCashier(name) },
+                onAddCashier = { name -> viewModel.addCashierName(name) },
+                onDeleteCashier = { name -> viewModel.deleteCashierName(name) },
+                onDismiss = { viewModel.dismissCashierDialog() }
+            )
+        }
+
+        // Copy/paste local settings backup & restore dialog
+        if (uiState.showBackupDialog) {
+            val exportJson = remember(
+                uiState.openItems,
+                uiState.closeItems,
+                uiState.shiftSchedule,
+                uiState.savedCashiers,
+                uiState.activeCashierName,
+                uiState.textZoom,
+                uiState.defaultModalAmount
+            ) {
+                viewModel.exportSettingsBackupJson()
+            }
+            SettingsBackupDialog(
+                exportJson = exportJson,
+                onCopyBackup = { json ->
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("Cadangan Judes Kasir", json))
+                    viewModel.showMessage(context.getString(R.string.backup_copied_toast))
+                },
+                onRestoreBackup = { data -> viewModel.restoreSettingsBackup(data) },
+                onInvalidBackup = {
+                    viewModel.showMessage(context.getString(R.string.backup_invalid_toast))
+                },
+                onDismiss = { viewModel.dismissBackupDialog() }
+            )
+        }
+
+        // Shift handover notes bottom sheet (with 7-day history & direct thermal print)
+        if (uiState.showShiftNotesSheet) {
+            ShiftNotesSheet(
+                initialNote = uiState.shiftNoteText,
+                lastUpdatedMeta = uiState.shiftNoteMeta,
+                shiftLabel = uiState.shiftLabel,
+                activeCashierName = uiState.activeCashierName,
+                historyEntries = uiState.shiftNotesHistory,
+                onSaveNote = { text -> viewModel.saveShiftNote(text) },
+                onClearNote = { viewModel.clearShiftNote() },
+                onDeleteHistory = { entryId -> viewModel.deleteShiftNoteHistory(entryId) },
+                onCopyText = { text ->
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("Catatan Shift", text))
+                    viewModel.showMessage(context.getString(R.string.notes_copied_toast))
+                },
+                onPrintThermal = { text ->
+                    viewModel.printThermalText(text)
+                },
+                onShareWhatsApp = { text ->
+                    KasirShareHelper.shareTextToWhatsApp(context, text)
+                },
+                onEmptyAttempt = {
+                    viewModel.showMessage(context.getString(R.string.notes_empty_toast))
+                },
+                onDismiss = { viewModel.dismissShiftNotesSheet() }
+            )
+        }
+
+        // Combined end-of-shift recap report bottom sheet
+        if (uiState.showShiftRecapSheet) {
+            val reportText = remember(
+                uiState.shiftLabel,
+                uiState.activeCashierName,
+                uiState.openItems,
+                uiState.closeItems,
+                uiState.openChecksCompleted,
+                uiState.closeChecksCompleted,
+                uiState.drawerHistory,
+                uiState.pettyCashHistory,
+                uiState.shiftNoteText,
+                uiState.shiftNoteMeta
+            ) {
+                viewModel.buildCombinedShiftRecap()
+            }
+            ShiftRecapSheet(
+                reportText = reportText,
+                hasSelectedPrinter = !uiState.selectedPrinterAddress.isNullOrBlank(),
+                onCopy = { text ->
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("Laporan Shift", text))
+                    viewModel.showMessage(context.getString(R.string.recap_copied_toast))
+                },
+                onPrintThermal = { text ->
+                    viewModel.printThermalText(text)
+                },
+                onShareWhatsApp = { text ->
+                    KasirShareHelper.shareTextToWhatsApp(context, text)
+                },
+                onDismiss = { viewModel.dismissShiftRecapSheet() }
+            )
+        }
+
+        // 7-day weekly recap report bottom sheet
+        if (uiState.showWeeklyRecapSheet) {
+            val weeklySummary = remember(
+                uiState.drawerHistory,
+                uiState.pettyCashHistory,
+                uiState.activeCashierName
+            ) {
+                viewModel.buildWeeklyRecapSummary()
+            }
+            WeeklyRecapSheet(
+                summary = weeklySummary,
+                hasSelectedPrinter = !uiState.selectedPrinterAddress.isNullOrBlank(),
+                onCopy = { text ->
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("Rekap 7 Hari", text))
+                    viewModel.showMessage(context.getString(R.string.weekly_copied_toast))
+                },
+                onPrintThermal = { text ->
+                    viewModel.printThermalText(text)
+                },
+                onShareWhatsApp = { text ->
+                    KasirShareHelper.shareTextToWhatsApp(context, text)
+                },
+                onDismiss = { viewModel.dismissWeeklyRecapSheet() }
+            )
+        }
+
+        // Custom shift schedule dialog
+        if (uiState.showShiftScheduleDialog) {
+            ShiftScheduleDialog(
+                currentConfig = uiState.shiftSchedule,
+                onSave = { config -> viewModel.saveShiftSchedule(config) },
+                onDismiss = { viewModel.dismissShiftScheduleDialog() }
+            )
+        }
+
+        // Confirmation dialog before clearing WebView cache
+        if (uiState.showClearCacheConfirm) {
+            KasirConfirmDialog(
+                title = stringResource(R.string.confirm_clear_cache_title),
+                message = stringResource(R.string.confirm_clear_cache_msg),
+                confirmLabel = stringResource(R.string.confirm_action_button),
+                onConfirm = {
+                    viewModel.dismissClearCacheConfirm()
+                    webViewRef?.clearCache(true)
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.toast_cache_cleared),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    viewModel.onRetryStarted()
+                    webViewRef?.reload()
+                },
+                onDismiss = { viewModel.dismissClearCacheConfirm() }
+            )
+        }
+
+        // WebView text zoom dialog (85%-125%)
+        if (uiState.showTextZoomDialog) {
+            TextZoomDialog(
+                currentZoom = uiState.textZoom,
+                onApplyZoom = { zoom -> viewModel.applyTextZoom(zoom) },
+                onDismiss = { viewModel.dismissTextZoomDialog() }
+            )
+        }
+
+        // Interactive APK Installation Guide bottom sheet
+        if (uiState.showInstallGuideSheet) {
+            InstallGuideSheet(
+                completedSteps = uiState.completedGuideSteps,
+                onToggleStepDone = { step -> viewModel.toggleInstallGuideStep(step) },
+                onResetGuide = { viewModel.resetInstallGuide() },
+                onOpenDownloads = {
+                    try {
+                        context.startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
+                    } catch (_: Exception) {
+                        viewModel.showMessage(context.getString(R.string.guide_settings_unavailable))
+                    }
+                },
+                onOpenInstallSettings = {
+                    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:${context.packageName}")
+                        )
+                    } else {
+                        Intent(Settings.ACTION_SECURITY_SETTINGS)
+                    }
+                    try {
+                        context.startActivity(intent)
+                    } catch (_: Exception) {
+                        try {
+                            context.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
+                        } catch (_: Exception) {
+                            viewModel.showMessage(
+                                context.getString(R.string.guide_settings_unavailable)
+                            )
+                        }
+                    }
+                },
+                onOpenPrinterSettings = {
+                    viewModel.dismissInstallGuideSheet()
+                    viewModel.openPrinterSheet()
+                },
+                onDismiss = { viewModel.dismissInstallGuideSheet() }
             )
         }
 

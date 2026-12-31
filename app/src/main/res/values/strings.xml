@@ -106,4 +106,276 @@
     <string name="toast_print_error">Fitur cetak tidak tersedia di halaman ini</string>
     <string name="toast_external_error">Tidak ada aplikasi untuk membuka tautan ini</string>
     <string name="toast_no_page_text">Tidak ada teks struk yang ditemukan di halaman ini</string>
+
+    <string name="menu_install_guide">Panduan Install APK</string>
+    <string name="guide_title">Panduan Install APK Kasir</string>
+    <string name="guide_subtitle">Langkah demi langkah pasang Judes Kasir di HP/tablet lain</string>
+    <string name="guide_progress_label">Langkah %1$d dari %2$d · %3$d/%2$d selesai</string>
+    <string name="guide_mark_done">Tandai langkah selesai</string>
+    <string name="guide_marked_done">Sudah selesai</string>
+    <string name="guide_prev">Sebelumnya</string>
+    <string name="guide_next">Lanjut</string>
+    <string name="guide_finish">Selesai</string>
+    <string name="guide_reset">Reset Checklist</string>
+    <string name="guide_all_done_title">Siap Dipakai Berjualan!</string>
+    <string name="guide_all_done_desc">Semua langkah instalasi sudah selesai dicentang. HP/tablet kasir siap melayani pelanggan Bakmie Judes.</string>
+
+    <string name="guide_step1_title">Siapkan &amp; Unduh File APK</string>
+    <string name="guide_step1_desc">Kirim file JudesKasir.apk ke HP/tablet kasir lewat WhatsApp, Google Drive, atau link dari GitHub Releases, lalu pastikan file selesai terunduh penuh.</string>
+    <string name="guide_step1_tip">Pastikan ukuran file sudah lengkap dan ruang penyimpanan HP cukup (minimal 100 MB kosong).</string>
+    <string name="guide_step1_action">Buka Folder Unduhan</string>
+
+    <string name="guide_step2_title">Buka File JudesKasir.apk</string>
+    <string name="guide_step2_desc">Ketuk notifikasi unduhan yang selesai, atau buka aplikasi File Manager / Download di HP kasir, lalu ketuk file JudesKasir.apk untuk memulai pemasangan.</string>
+    <string name="guide_step2_tip">Jika dikirim via WhatsApp, ketuk langsung pesan file APK tersebut di dalam obrolan.</string>
+
+    <string name="guide_step3_title">Izinkan Sumber Tidak Dikenal</string>
+    <string name="guide_step3_desc">Saat muncul peringatan keamanan Android, ketuk Setelan pada popup lalu aktifkan sakelar Izinkan dari sumber ini untuk browser/WhatsApp/File Manager yang kamu pakai.</string>
+    <string name="guide_step3_tip">Izin ini hanya perlu diaktifkan sekali saja per aplikasi pengirim.</string>
+    <string name="guide_step3_action">Buka Pengaturan Izin Install</string>
+
+    <string name="guide_step4_title">Pasang &amp; Buka Judes Kasir</string>
+    <string name="guide_step4_desc">Kembali ke layar pemasangan, ketuk Install, dan tunggu beberapa detik sampai ikon Judes Kasir muncul di layar utama HP/tablet kasir.</string>
+    <string name="guide_step4_tip">Jika Google Play Protect menampilkan peringatan, ketuk Detail selengkapnya lalu pilih Tetap instal.</string>
+
+    <string name="guide_step5_title">Hubungkan Printer &amp; Mode Kiosk</string>
+    <string name="guide_step5_desc">Setelah Judes Kasir terbuka, sambungkan printer thermal Bluetooth 58mm/80mm, lakukan Tes Cetak Struk, dan aktifkan Mode Kiosk terkunci PIN bila perangkat dipakai di meja kasir.</string>
+    <string name="guide_step5_tip">Aktifkan opsi Layar Tetap Menyala agar tablet kasir tidak mati otomatis saat antrean ramai.</string>
+    <string name="guide_step5_action">Buka Pengaturan Printer &amp; Kiosk</string>
+    <string name="guide_settings_unavailable">Menu ini tidak tersedia di perangkat ini</string>
+
+    <string name="shift_morning">Shift Pagi</string>
+    <string name="shift_afternoon">Shift Sore</string>
+    <string name="shift_night">Shift Malam</string>
+    <string name="status_clock_cd">%1$s pukul %2$s</string>
+
+    <string name="menu_text_zoom">Ukuran Teks Web (%1$d%%)</string>
+    <string name="menu_shift_checklist">Checklist Buka/Tutup Toko</string>
+    <string name="menu_cash_drawer">Hitung Uang Laci</string>
+
+    <string name="zoom_dialog_title">Ukuran Teks Halaman Web</string>
+    <string name="zoom_dialog_desc" formatted="false">Sesuaikan keterbacaan menu dan tombol kasir (85%–125%).</string>
+    <string name="zoom_reset">Normal (100%)</string>
+    <string name="zoom_apply">Terapkan</string>
+
+    <string name="checklist_title">Checklist Operasional Harian</string>
+    <string name="checklist_subtitle">Otomatis reset setiap ganti hari (%1$s)</string>
+    <string name="checklist_tab_open">Buka Toko</string>
+    <string name="checklist_tab_close">Tutup Toko</string>
+    <string name="checklist_progress">%1$d dari %2$d tugas selesai</string>
+    <string name="checklist_reset">Reset Tab Ini</string>
+    <string name="checklist_all_done">Mantap! Semua tugas tab ini sudah selesai.</string>
+
+    <string name="open_item_1">Cek stok mie, topping, sambal &amp; bumbu pedas</string>
+    <string name="open_item_2">Nyalakan kompor, panci rebus &amp; area dapur</string>
+    <string name="open_item_3">Tes cetak printer thermal &amp; cek kertas struk</string>
+    <string name="open_item_4">Hitung &amp; catat uang modal awal di laci kasir</string>
+    <string name="open_item_5">Pastikan Wi-Fi/data aktif &amp; charger tablet terpasang</string>
+
+    <string name="close_item_1">Rekap transaksi &amp; hitung uang laci akhir shift</string>
+    <string name="close_item_2">Matikan kompor, regulator gas &amp; peralatan listrik</string>
+    <string name="close_item_3">Bersihkan meja kasir, dapur &amp; buang sampah</string>
+    <string name="close_item_4">Simpan bahan sisa &amp; catat kebutuhan belanja besok</string>
+    <string name="close_item_5">Kunci pintu/rolling door &amp; isi daya HP/tablet</string>
+
+    <string name="drawer_title">Hitung Uang Laci</string>
+    <string name="drawer_subtitle">Rekap cepat uang tunai akhir shift kasir</string>
+    <string name="drawer_modal_label">Kas Awal / Modal (Rp)</string>
+    <string name="drawer_total_label">Total Uang Laci</string>
+    <string name="drawer_net_label">Setoran Bersih (Total − Modal)</string>
+    <string name="drawer_reset">Reset</string>
+    <string name="drawer_copy">Salin Ringkasan</string>
+    <string name="drawer_print">Cetak Thermal</string>
+    <string name="drawer_copied_toast">Ringkasan uang laci disalin</string>
+    <string name="drawer_qty_minus">Kurangi jumlah</string>
+    <string name="drawer_qty_plus">Tambah jumlah</string>
+    <string name="drawer_count_unit">%1$d lbr/kpg</string>
+    <string name="drawer_save_history">Simpan</string>
+    <string name="drawer_saved_toast">Rekap laci disimpan ke riwayat 7 hari</string>
+    <string name="drawer_whatsapp">Kirim WhatsApp</string>
+    <string name="drawer_tab_count">Hitung</string>
+    <string name="drawer_tab_history">Riwayat (%1$d)</string>
+    <string name="drawer_history_empty">Belum ada riwayat hitung laci dalam 7 hari terakhir.</string>
+    <string name="drawer_history_deleted">Riwayat dihapus</string>
+    <string name="drawer_delete_entry">Hapus riwayat</string>
+    <string name="drawer_expected_label">Kas Sistem / Penjualan Tunai (Rp)</string>
+    <string name="drawer_expected_hint">Opsional — untuk cek selisih</string>
+    <string name="drawer_modal_saved_badge">Modal awal tersimpan otomatis</string>
+    <string name="drawer_save_modal_action">Simpan</string>
+    <string name="drawer_modal_saved_toast">Modal awal default disimpan: %1$s</string>
+    <string name="drawer_modal_cleared_toast">Modal awal default dikosongkan</string>
+    <string name="drawer_accountable_label">Setoran + Kas Keluar</string>
+    <string name="drawer_variance_label">Selisih Kas</string>
+    <string name="drawer_variance_exact">Pas (Rp0)</string>
+    <string name="drawer_variance_over">Lebih +%1$s</string>
+    <string name="drawer_variance_short">Kurang -%1$s</string>
+    <string name="drawer_history_expected">Sistem %1$s</string>
+
+    <string name="checklist_add_hint">Tambah tugas baru…</string>
+    <string name="checklist_add_action">Tambah</string>
+    <string name="checklist_delete_item">Hapus tugas</string>
+    <string name="checklist_restore_defaults">Pulihkan Default</string>
+    <string name="checklist_empty">Belum ada tugas. Tambahkan tugas SOP di atas.</string>
+
+    <string name="menu_shift_notes">Catatan Serah-Terima</string>
+    <string name="notes_title">Catatan Serah-Terima Shift</string>
+    <string name="notes_subtitle">Simpan info penting untuk shift berikutnya</string>
+    <string name="notes_hint">Contoh: Mie tinggal 2 pak, sambal rawit habis, meja 3 perlu lap…</string>
+    <string name="notes_last_updated">Terakhir disimpan: %1$s</string>
+    <string name="notes_save">Simpan Catatan</string>
+    <string name="notes_send_wa">Kirim ke WhatsApp</string>
+    <string name="notes_clear">Kosongkan</string>
+    <string name="notes_saved_toast">Catatan serah-terima disimpan</string>
+    <string name="notes_empty_toast">Isi catatan terlebih dahulu</string>
+
+    <string name="alert_low_battery">Baterai tinggal %1$d%% — segera colok charger agar kasir tidak mati.</string>
+    <string name="alert_shift_ending">Sebentar lagi pergantian %1$s — siapkan Hitung Laci &amp; Checklist!</string>
+    <string name="alert_action_drawer">Hitung Laci</string>
+    <string name="alert_action_checklist">Checklist</string>
+    <string name="cd_dismiss_alert">Tutup peringatan</string>
+    <string name="cd_quick_calculator">Kalkulator Kembalian Cepat</string>
+
+    <string name="toolbox_title">Kotak Alat Kasir</string>
+    <string name="toolbox_subtitle">Pilih alat operasional, tampilan, atau pengaturan toko</string>
+    <string name="toolbox_section_ops">Operasional Kasir</string>
+    <string name="toolbox_section_display">Tampilan &amp; Keamanan</string>
+    <string name="toolbox_section_system">Sistem &amp; Bantuan</string>
+    <string name="toolbox_calculator_short">Kalkulator</string>
+    <string name="toolbox_calculator_desc">Hitung kembalian</string>
+    <string name="toolbox_drawer_short">Uang Laci</string>
+    <string name="toolbox_drawer_desc">%1$d riwayat</string>
+    <string name="toolbox_checklist_short">Checklist</string>
+    <string name="toolbox_checklist_desc">Buka %1$d · Tutup %2$d</string>
+    <string name="toolbox_notes_short">Serah-Terima</string>
+    <string name="toolbox_notes_desc">Catatan &amp; cetak</string>
+    <string name="toolbox_recap_short">Laporan Shift</string>
+    <string name="toolbox_recap_desc">Gabungan WA</string>
+    <string name="toolbox_schedule_short">Jadwal Shift</string>
+    <string name="toolbox_zoom_short">Ukuran Teks</string>
+    <string name="toolbox_printer_short">Printer &amp; Kiosk</string>
+    <string name="toolbox_kiosk_short">Kunci Kiosk</string>
+    <string name="toolbox_kiosk_desc">Mode PIN</string>
+    <string name="toolbox_fullscreen_short">Layar Penuh</string>
+    <string name="toolbox_fullscreen_desc">Sembunyikan bar</string>
+    <string name="toolbox_awake_short">Layar Menyala</string>
+    <string name="toolbox_awake_on">Aktif</string>
+    <string name="toolbox_awake_off">Nonaktif</string>
+    <string name="toolbox_pdf_short">Cetak PDF</string>
+    <string name="toolbox_pdf_desc">Sistem Android</string>
+    <string name="toolbox_guide_short">Panduan APK</string>
+    <string name="toolbox_guide_desc">Langkah pasang</string>
+    <string name="toolbox_browser_short">Buka Browser</string>
+    <string name="toolbox_browser_desc">Tautan luar</string>
+    <string name="toolbox_cache_short">Bersihkan Cache</string>
+    <string name="toolbox_cache_desc">Segarkan data web</string>
+
+    <string name="shift_schedule_title">Atur Jadwal Shift</string>
+    <string name="shift_schedule_subtitle">Sesuaikan nama &amp; jam mulai sesuai operasional outlet</string>
+    <string name="shift_use_third">Gunakan 3 shift (nonaktifkan untuk 2 shift)</string>
+    <string name="shift_slot_label">Nama Shift %1$d</string>
+    <string name="shift_start_hour_label">Jam mulai: %1$02d:00</string>
+    <string name="shift_reset_default">Default</string>
+    <string name="shift_save_action">Simpan Jadwal</string>
+    <string name="shift_saved_toast">Jadwal shift berhasil diperbarui</string>
+    <string name="shift_duplicate_hour_error">Jam mulai antar shift harus berbeda</string>
+
+    <string name="recap_title">Laporan Tutup Shift</string>
+    <string name="recap_subtitle">Gabungan checklist, uang laci terakhir &amp; catatan serah-terima</string>
+    <string name="recap_copy">Salin</string>
+    <string name="recap_print">Cetak Thermal</string>
+    <string name="recap_whatsapp">Kirim WhatsApp</string>
+    <string name="recap_copied_toast">Laporan tutup shift disalin</string>
+
+    <string name="notes_tab_write">Catatan</string>
+    <string name="notes_tab_history">Riwayat (%1$d)</string>
+    <string name="notes_print">Cetak Thermal</string>
+    <string name="notes_history_empty">Belum ada riwayat catatan serah-terima dalam 7 hari terakhir.</string>
+    <string name="notes_history_deleted">Riwayat catatan dihapus</string>
+    <string name="notes_delete_entry">Hapus catatan</string>
+    <string name="notes_copied_toast">Catatan serah-terima disalin</string>
+
+    <string name="confirm_action_button">Ya, Lanjutkan</string>
+    <string name="confirm_delete_button">Hapus</string>
+    <string name="confirm_reset_button">Reset</string>
+    <string name="confirm_delete_checklist_title">Hapus Tugas Checklist?</string>
+    <string name="confirm_delete_checklist_msg">Tugas "%1$s" akan dihapus dari daftar SOP tab ini.</string>
+    <string name="confirm_restore_checklist_title">Pulihkan Tugas Default?</string>
+    <string name="confirm_restore_checklist_msg">Daftar tugas custom dan centang pada tab ini akan diganti dengan 5 tugas bawaan Bakmie Judes.</string>
+    <string name="confirm_reset_checklist_title">Reset Centang Tab Ini?</string>
+    <string name="confirm_reset_checklist_msg">Semua tanda selesai pada tab ini akan dikosongkan.</string>
+    <string name="confirm_delete_drawer_title">Hapus Riwayat Uang Laci?</string>
+    <string name="confirm_delete_drawer_msg">Rekap "%1$s" akan dihapus permanen dari riwayat 7 hari.</string>
+    <string name="confirm_clear_note_title">Kosongkan Catatan Shift?</string>
+    <string name="confirm_clear_note_msg">Isi catatan aktif akan dihapus. Riwayat yang sudah tersimpan tetap aman.</string>
+    <string name="confirm_delete_note_history_title">Hapus Riwayat Catatan?</string>
+    <string name="confirm_delete_note_history_msg">Catatan "%1$s" akan dihapus permanen dari riwayat 7 hari.</string>
+    <string name="confirm_clear_cache_title">Bersihkan Cache Web?</string>
+    <string name="confirm_clear_cache_msg">Cache halaman kasir akan dihapus dan halaman akan dimuat ulang. Data checklist &amp; riwayat lokal tetap aman.</string>
+    <string name="confirm_clear_pin_title">Hapus PIN Kiosk?</string>
+    <string name="confirm_clear_pin_msg">Mode Kiosk akan dinonaktifkan dan PIN saat ini akan dihapus.</string>
+
+    <string name="toolbox_petty_cash_short">Kas Keluar</string>
+    <string name="toolbox_cashier_short">Nama Kasir</string>
+    <string name="toolbox_cashier_empty">Belum dipilih</string>
+    <string name="toolbox_backup_short">Cadangkan</string>
+    <string name="toolbox_backup_desc">Salin &amp; pulihkan</string>
+
+    <string name="petty_title">Catatan Kas Keluar</string>
+    <string name="petty_subtitle">Pengeluaran tunai kecil dari laci (riwayat 7 hari)</string>
+    <string name="petty_note_hint">Contoh: Beli es batu, gas, tisu, galon…</string>
+    <string name="petty_amount_hint">Nominal (Rp)</string>
+    <string name="petty_add_button">Catat</string>
+    <string name="petty_today_total">Total Hari Ini</string>
+    <string name="petty_tab_today">Hari Ini (%1$d)</string>
+    <string name="petty_tab_history">7 Hari (%1$d)</string>
+    <string name="petty_empty_today">Belum ada catatan kas keluar hari ini.</string>
+    <string name="petty_empty_history">Belum ada riwayat kas keluar 7 hari terakhir.</string>
+    <string name="petty_saved_toast">Kas keluar dicatat</string>
+    <string name="petty_deleted_toast">Catatan kas keluar dihapus</string>
+    <string name="petty_delete_cd">Hapus kas keluar</string>
+    <string name="confirm_delete_petty_title">Hapus Catatan Kas Keluar?</string>
+    <string name="confirm_delete_petty_msg">Pengeluaran "%1$s" akan dihapus dari catatan.</string>
+    <string name="drawer_petty_today_label">Kas Keluar Hari Ini</string>
+    <string name="drawer_gross_label">Total + Kas Keluar</string>
+    <string name="drawer_cashier_prefix">Kasir: %1$s</string>
+
+    <string name="cashier_dialog_title">Pilih Kasir Aktif</string>
+    <string name="cashier_dialog_subtitle">Nama kasir otomatis tertulis di rekap laci, catatan &amp; laporan shift</string>
+    <string name="cashier_add_hint">Tambah nama kasir…</string>
+    <string name="cashier_add_action">Tambah</string>
+    <string name="cashier_none_option">Tanpa nama kasir</string>
+    <string name="cashier_empty_list">Belum ada nama tersimpan. Tambahkan nama kasir di atas.</string>
+    <string name="cashier_saved_toast">Kasir aktif: %1$s</string>
+    <string name="cashier_cleared_toast">Nama kasir aktif dikosongkan</string>
+    <string name="confirm_delete_cashier_title">Hapus Nama Kasir?</string>
+    <string name="confirm_delete_cashier_msg">Nama "%1$s" akan dihapus dari daftar kasir.</string>
+
+    <string name="backup_dialog_title">Cadangkan &amp; Pulihkan</string>
+    <string name="backup_dialog_subtitle">Pindahkan checklist custom, jadwal shift, nama kasir &amp; ukuran teks ke HP/tablet lain</string>
+    <string name="backup_tab_export">Salin</string>
+    <string name="backup_tab_import">Pulihkan</string>
+    <string name="backup_export_desc">Ketuk Salin Cadangan lalu kirim teksnya ke WhatsApp atau Catatan HP sebagai cadangan.</string>
+    <string name="backup_copy_button">Salin Cadangan</string>
+    <string name="backup_copied_toast">Teks cadangan berhasil disalin</string>
+    <string name="backup_import_hint">Tempel teks cadangan Judes Kasir di sini…</string>
+    <string name="backup_restore_button">Pulihkan Pengaturan</string>
+    <string name="backup_invalid_toast">Format teks cadangan tidak valid</string>
+    <string name="backup_restored_toast">Pengaturan berhasil dipulihkan</string>
+    <string name="confirm_restore_backup_title">Pulihkan Pengaturan?</string>
+    <string name="confirm_restore_backup_msg">Checklist custom, jadwal shift, daftar kasir, dan ukuran teks saat ini akan diganti sesuai teks cadangan.</string>
+
+    <string name="calc_breakdown_label">Saran pecahan:</string>
+    <string name="toolbox_weekly_short">Rekap 7 Hari</string>
+    <string name="toolbox_weekly_desc">Setoran &amp; keluar</string>
+    <string name="weekly_title">Rekap Mingguan 7 Hari</string>
+    <string name="weekly_subtitle">Total setoran laci, kas keluar &amp; selisih tercatat</string>
+    <string name="weekly_net_label">Total Setoran</string>
+    <string name="weekly_petty_label">Total Kas Keluar</string>
+    <string name="weekly_variance_label">Total Selisih Kas</string>
+    <string name="weekly_shifts_count">%1$d rekap shift</string>
+    <string name="weekly_petty_count">%1$d catatan</string>
+    <string name="weekly_variance_empty">Belum ada data kas sistem dalam 7 hari terakhir.</string>
+    <string name="weekly_daily_title">Rincian Per Hari</string>
+    <string name="weekly_empty">Belum ada data hitung laci atau kas keluar dalam 7 hari terakhir.</string>
+    <string name="weekly_copied_toast">Rekap mingguan 7 hari disalin</string>
 </resources>

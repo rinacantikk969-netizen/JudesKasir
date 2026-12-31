@@ -2,6 +2,7 @@ package com.example.kasir.components
 
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -28,23 +29,14 @@ import androidx.compose.material.icons.rounded.BatteryAlert
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryFull
 import androidx.compose.material.icons.rounded.Calculate
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Fullscreen
-import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.LocalFireDepartment
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.OpenInBrowser
-import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PointOfSale
 import androidx.compose.material.icons.rounded.PrintDisabled
 import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.RestaurantMenu
-import androidx.compose.material.icons.rounded.SettingsBluetooth
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -53,15 +45,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -82,23 +74,21 @@ fun KasirTopBar(
     isOnline: Boolean,
     activeShortcut: KasirShortcut?,
     batteryStatus: BatteryStatus,
+    shiftLabel: String,
+    clockText: String,
     hasSelectedPrinter: Boolean,
     paperWidth: PaperWidth,
-    keepScreenOn: Boolean,
     onBack: () -> Unit,
     onSelectShortcut: (KasirShortcut) -> Unit,
     onReload: () -> Unit,
     onOpenCalculator: () -> Unit,
+    onOpenShiftSchedule: () -> Unit,
     onOpenPrinterSheet: () -> Unit,
-    onPrintPdf: () -> Unit,
     onEnterFullscreen: () -> Unit,
-    onEnterKiosk: () -> Unit,
-    onToggleKeepScreenOn: () -> Unit,
-    onClearCache: () -> Unit,
-    onOpenInBrowser: () -> Unit,
+    onOpenToolbox: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var menuExpanded by remember { mutableStateOf(false) }
+    val haptics = LocalHapticFeedback.current
 
     val statusColor = when {
         !isOnline || loadState is WebLoadState.Error -> MaterialTheme.colorScheme.error
@@ -148,19 +138,20 @@ fun KasirTopBar(
                         Spacer(modifier = Modifier.width(12.dp))
                     }
 
-                    // Brand badge
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.primary),
-                        contentAlignment = Alignment.Center
+                    // Brand logo badge
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        shadowElevation = 1.dp,
+                        modifier = Modifier.size(36.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.LocalFireDepartment,
+                        Image(
+                            painter = painterResource(R.drawable.ic_kasir_user_icon),
                             contentDescription = stringResource(R.string.cd_brand_logo),
-                            tint = Color.White,
-                            modifier = Modifier.size(19.dp)
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(9.dp))
                         )
                     }
 
@@ -198,7 +189,7 @@ fun KasirTopBar(
                         }
                     }
 
-                    // Wide screen inline shortcuts + live battery & printer pills
+                    // Wide screen inline shortcuts + live shift/battery/printer pills
                     if (isWideScreen) {
                         Spacer(modifier = Modifier.width(12.dp))
                         Row(
@@ -210,10 +201,19 @@ fun KasirTopBar(
                                 ShortcutPill(
                                     shortcut = shortcut,
                                     selected = activeShortcut == shortcut,
-                                    onClick = { onSelectShortcut(shortcut) }
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSelectShortcut(shortcut)
+                                    }
                                 )
                             }
                         }
+                        ShiftClockPill(
+                            shiftLabel = shiftLabel,
+                            clockText = clockText,
+                            onClick = onOpenShiftSchedule
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
                         BatteryStatusPill(batteryStatus = batteryStatus)
                         Spacer(modifier = Modifier.width(6.dp))
                         PrinterStatusPill(
@@ -288,165 +288,24 @@ fun KasirTopBar(
                         }
                     }
 
-                    Box {
-                        IconButton(
-                            onClick = { menuExpanded = true },
-                            modifier = Modifier.testTag("kasir_more_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.MoreVert,
-                                contentDescription = stringResource(R.string.cd_more_options),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-
-                        DropdownMenu(
-                            expanded = menuExpanded,
-                            onDismissRequest = { menuExpanded = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.menu_calculator)) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Calculate,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.secondary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                onClick = {
-                                    menuExpanded = false
-                                    onOpenCalculator()
-                                },
-                                modifier = Modifier.testTag("menu_calculator")
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.menu_printer_settings)) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.SettingsBluetooth,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                onClick = {
-                                    menuExpanded = false
-                                    onOpenPrinterSheet()
-                                },
-                                modifier = Modifier.testTag("menu_printer_settings")
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.menu_enter_kiosk)) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Lock,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.secondary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                onClick = {
-                                    menuExpanded = false
-                                    onEnterKiosk()
-                                },
-                                modifier = Modifier.testTag("menu_enter_kiosk")
-                            )
-                            if (!isWideScreen) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.cd_fullscreen)) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Fullscreen,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    },
-                                    onClick = {
-                                        menuExpanded = false
-                                        onEnterFullscreen()
-                                    },
-                                    modifier = Modifier.testTag("menu_fullscreen")
-                                )
-                            }
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.menu_keep_screen_on)) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.LightMode,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                trailingIcon = if (keepScreenOn) {
-                                    {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                } else null,
-                                onClick = {
-                                    menuExpanded = false
-                                    onToggleKeepScreenOn()
-                                },
-                                modifier = Modifier.testTag("menu_keep_screen_on")
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.menu_print_pdf)) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PictureAsPdf,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                onClick = {
-                                    menuExpanded = false
-                                    onPrintPdf()
-                                },
-                                modifier = Modifier.testTag("menu_print_pdf")
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.menu_open_external)) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.OpenInBrowser,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                onClick = {
-                                    menuExpanded = false
-                                    onOpenInBrowser()
-                                },
-                                modifier = Modifier.testTag("menu_open_external")
-                            )
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.menu_clear_cache)) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.DeleteOutline,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                onClick = {
-                                    menuExpanded = false
-                                    onClearCache()
-                                },
-                                modifier = Modifier.testTag("menu_clear_cache")
-                            )
-                        }
+                    // Grouped Toolbox Hub trigger button
+                    IconButton(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenToolbox()
+                        },
+                        modifier = Modifier.testTag("kasir_more_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.GridView,
+                            contentDescription = stringResource(R.string.toolbox_title),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp)
+                        )
                     }
                 }
 
-                // Compact shortcuts + battery & printer status strip on phones
+                // Compact shortcuts + shift/battery/printer status strip on phones
                 if (!isWideScreen) {
                     Row(
                         modifier = Modifier
@@ -461,9 +320,17 @@ fun KasirTopBar(
                             ShortcutPill(
                                 shortcut = shortcut,
                                 selected = activeShortcut == shortcut,
-                                onClick = { onSelectShortcut(shortcut) }
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectShortcut(shortcut)
+                                }
                             )
                         }
+                        ShiftClockPill(
+                            shiftLabel = shiftLabel,
+                            clockText = clockText,
+                            onClick = onOpenShiftSchedule
+                        )
                         BatteryStatusPill(batteryStatus = batteryStatus)
                         PrinterStatusPill(
                             hasSelectedPrinter = hasSelectedPrinter,
@@ -496,6 +363,44 @@ fun KasirTopBar(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ShiftClockPill(
+    shiftLabel: String,
+    clockText: String,
+    onClick: () -> Unit
+) {
+    val cd = stringResource(R.string.status_clock_cd, shiftLabel, clockText)
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 6.dp)
+            .semantics { contentDescription = cd }
+            .testTag("status_shift_clock_pill"),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Schedule,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = "$shiftLabel · $clockText",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                maxLines = 1
+            )
         }
     }
 }

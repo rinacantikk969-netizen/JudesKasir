@@ -32,6 +32,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -358,6 +360,7 @@ private fun NumericPinPad(
     onDigit: (String) -> Unit,
     onBackspace: () -> Unit
 ) {
+    val haptics = LocalHapticFeedback.current
     val rows = listOf(
         listOf("1", "2", "3"),
         listOf("4", "5", "6"),
@@ -378,7 +381,10 @@ private fun NumericPinPad(
                     when (key) {
                         "" -> Spacer(modifier = Modifier.size(64.dp))
                         "DEL" -> Surface(
-                            onClick = onBackspace,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onBackspace()
+                            },
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             modifier = Modifier
@@ -396,7 +402,10 @@ private fun NumericPinPad(
                         }
 
                         else -> Surface(
-                            onClick = { onDigit(key) },
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onDigit(key)
+                            },
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             modifier = Modifier
