@@ -10,13 +10,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,19 +35,31 @@ import com.example.R
 fun NetworkStatusBanner(
     isOnline: Boolean,
     showReconnectedBanner: Boolean,
+    pendingSyncCount: Int = 0,
+    onOpenLocalTransactions: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val visible = !isOnline || showReconnectedBanner
-    val backgroundColor = if (!isOnline) {
-        MaterialTheme.colorScheme.error
-    } else {
-        MaterialTheme.colorScheme.tertiary
+    val showPendingHint = isOnline && !showReconnectedBanner && pendingSyncCount > 0
+    val visible = !isOnline || showReconnectedBanner || showPendingHint
+    val backgroundColor = when {
+        !isOnline -> MaterialTheme.colorScheme.error
+        showReconnectedBanner -> MaterialTheme.colorScheme.tertiary
+        else -> MaterialTheme.colorScheme.secondaryContainer
     }
-    val icon = if (!isOnline) Icons.Rounded.WifiOff else Icons.Rounded.Wifi
-    val text = if (!isOnline) {
-        stringResource(R.string.banner_offline)
+    val contentTint = if (!isOnline || showReconnectedBanner) {
+        Color.White
     } else {
-        stringResource(R.string.banner_reconnected)
+        MaterialTheme.colorScheme.onSecondaryContainer
+    }
+    val icon = when {
+        !isOnline -> Icons.Rounded.WifiOff
+        showReconnectedBanner -> Icons.Rounded.Wifi
+        else -> Icons.Rounded.CloudQueue
+    }
+    val text = when {
+        !isOnline -> stringResource(R.string.banner_offline)
+        showReconnectedBanner -> stringResource(R.string.banner_reconnected)
+        else -> stringResource(R.string.banner_pending_sync_hint, pendingSyncCount)
     }
 
     AnimatedVisibility(
@@ -55,22 +72,44 @@ fun NetworkStatusBanner(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(backgroundColor)
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-                .testTag(if (!isOnline) "banner_offline" else "banner_reconnected"),
+                .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)
+                .testTag(
+                    when {
+                        !isOnline -> "banner_offline"
+                        showReconnectedBanner -> "banner_reconnected"
+                        else -> "banner_pending_sync"
+                    }
+                ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = Color.White,
+                tint = contentTint,
                 modifier = Modifier.size(16.dp)
             )
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelMedium,
-                color = Color.White
+                color = contentTint,
+                modifier = Modifier.weight(1f)
             )
+            if (!isOnline || showPendingHint) {
+                Spacer(modifier = Modifier.width(4.dp))
+                TextButton(
+                    onClick = onOpenLocalTransactions,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("banner_open_local_tx_btn")
+                ) {
+                    Text(
+                        text = stringResource(R.string.banner_open_local_tx),
+                        color = contentTint,
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
         }
     }
 }

@@ -1,10 +1,14 @@
 package com.example
 
+import android.bluetooth.BluetoothClass
 import com.example.kasir.BatteryStatus
+import com.example.kasir.BluetoothErrorFormatter
+import com.example.kasir.BluetoothPrinterScorer
 import com.example.kasir.CashDrawerReconciler
 import com.example.kasir.ChangeBreakdownHelper
 import com.example.kasir.ChecklistStorageCodec
 import com.example.kasir.ChecklistTask
+import com.example.kasir.DiscoveredPrinter
 import com.example.kasir.DrawerHistoryCodec
 import com.example.kasir.DrawerHistoryEntry
 import com.example.kasir.EscPosFormatter
@@ -16,6 +20,7 @@ import com.example.kasir.CashierListCodec
 import com.example.kasir.PaperWidth
 import com.example.kasir.PettyCashCodec
 import com.example.kasir.PettyCashEntry
+import com.example.kasir.PrintDarkness
 import com.example.kasir.PrinterConnectionMode
 import com.example.kasir.SettingsBackupCodec
 import com.example.kasir.SettingsBackupData
@@ -27,7 +32,16 @@ import com.example.kasir.ShiftScheduleConfig
 import com.example.kasir.ShiftScheduleConfigCodec
 import com.example.kasir.ShiftScheduleHelper
 import com.example.kasir.ShiftSlot
+import com.example.kasir.SignalStrength
 import com.example.kasir.WeeklyRecapBuilder
+import com.example.kasir.local.LocalTransactionEntity
+import com.example.kasir.local.OfflineOrderCodeGenerator
+import com.example.kasir.local.OfflineReceiptFormatter
+import com.example.kasir.local.OrderType
+import com.example.kasir.local.PaymentMethod
+import com.example.kasir.local.TransactionItemsCodec
+import com.example.kasir.local.TransactionLineItem
+import com.example.kasir.local.TransactionSyncStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -707,5 +721,341 @@ class KasirLogicTest {
         val wrappedNoHead = KasirPrinterBridgeScript.wrapReceiptHtml(noHeadDoc, 58)
         assertTrue(wrappedNoHead.contains("<head><style id=\"judes-thermal-override\">"))
         assertTrue(wrappedNoHead.contains("Struk Sederhana"))
+    }
+
+    @Test
+    fun `bluetooth printer scorer detects thermal models and imaging class`() {
+        assertTrue(BluetoothPrinterScorer.isLikelyThermalPrinter("RPP02N", null))
+        assertTrue(BluetoothPrinterScorer.isLikelyThermalPrinter("Xprinter XP-58IIH", null))
+        assertTrue(BluetoothPrinterScorer.isLikelyThermalPrinter("EPPOS-80", null))
+        assertTrue(BluetoothPrinterScorer.isLikelyThermalPrinter("Generic Device", BluetoothClass.Device.Major.IMAGING))
+        assertFalse(BluetoothPrinterScorer.isLikelyThermalPrinter("Galaxy Buds2", BluetoothClass.Device.Major.AUDIO_VIDEO))
+        assertFalse(BluetoothPrinterScorer.isLikelyThermalPrinter("  ", null))
+    }
+
+    @Test
+    fun `bluetooth printer scorer classifies signal strength thresholds`() {
+        assertEquals(SignalStrength.STRONG, BluetoothPrinterScorer.classifySignal(-55))
+        assertEquals(SignalStrength.STRONG, BluetoothPrinterScorer.classifySignal(-65))
+        assertEquals(SignalStrength.MEDIUM, BluetoothPrinterScorer.classifySignal(-70))
+        assertEquals(SignalStrength.MEDIUM, BluetoothPrinterScorer.classifySignal(-80))
+        assertEquals(SignalStrength.WEAK, BluetoothPrinterScorer.classifySignal(-81))
+        assertEquals(SignalStrength.UNKNOWN, BluetoothPrinterScorer.classifySignal(null))
+    }
+
+    @Test
+    fun `bluetooth printer scorer deduplicates keeps best metadata and floats printers to top`() {
+        val speaker = DiscoveredPrinter(
+            name = "JBL Flip",
+            address = "AA:BB:CC:00:00:01",
+            rssi = -45,
+            isLikelyPrinter = false
+        )
+        val initialPrinter = DiscoveredPrinter(
+            name = "AA:BB:CC:00:00:02",
+            address = "aa:bb:cc:00:00:02",
+            rssi = -78,
+            isLikelyPrinter = false
+        )
+        val updatedPrinter = DiscoveredPrinter(
+            name = "MTP-II Thermal",
+            address = "AA:BB:CC:00:00:02",
+            rssi = -62,
+            isLikelyPrinter = true
+        )
+
+        var list = BluetoothPrinterScorer.mergeAndSort(emptyList(), speaker)
+        list = BluetoothPrinterScorer.mergeAndSort(list, initialPrinter)
+        list = BluetoothPrinterScorer.mergeAndSort(list, updatedPrinter)
+
+        assertEquals(2, list.size)
+        assertEquals("AA:BB:CC:00:00:02", list[0].address)
+        assertEquals("MTP-II Thermal", list[0].name)
+        assertEquals(-62, list[0].rssi)
+        assertTrue(list[0].isLikelyPrinter)
+        assertEquals("AA:BB:CC:00:00:01", list[1].address)
+    }
+
+    @Test
+    fun `print darkness resolves safely and escpos outputs outlet header bold and feed lines`() {
+        assertEquals(PrintDarkness.LIGHT, PrintDarkness.fromName("LIGHT"))
+        assertEquals(PrintDarkness.NORMAL, PrintDarkness.fromName("normal"))
+        assertEquals(PrintDarkness.BOLD, PrintDarkness.fromName("BOLD"))
+        assertEquals(PrintDarkness.NORMAL, PrintDarkness.fromName("unknown"))
+        assertEquals(145, PrintDarkness.LIGHT.threshold)
+        assertEquals(185, PrintDarkness.NORMAL.threshold)
+        assertEquals(220, PrintDarkness.BOLD.threshold)
+        assertFalse(PrintDarkness.LIGHT.boldText)
+        assertFalse(PrintDarkness.NORMAL.boldText)
+        assertTrue(PrintDarkness.BOLD.boldText)
+
+        val bytes = EscPosFormatter.buildTestReceipt(
+            paperWidth = PaperWidth.MM_58,
+            outletName = "Cabang Cihaurbeuti",
+            darkness = PrintDarkness.BOLD,
+            feedLines = 6
+        )
+        val ascii = bytes.toString(Charset.forName("US-ASCII"))
+        assertTrue(ascii.contains("Cabang Cihaurbeuti"))
+        assertTrue(ascii.contains("BOLD"))
+
+        // Verify footer ends with ESC d 6 GS V B 0 (no drawer kick ESC p)
+        val tail = bytes.copyOfRange(bytes.size - 7, bytes.size)
+        assertEquals(0x1B.toByte(), tail[0])
+        assertEquals(0x64.toByte(), tail[1])
+        assertEquals(6.toByte(), tail[2])
+        assertEquals(0x1D.toByte(), tail[3])
+        assertEquals(0x56.toByte(), tail[4])
+
+        // Confirm no ESC E 0 bold-off appears in body for BOLD mode
+        val hasBoldOff = (0 until bytes.size - 2).any {
+            bytes[it] == 0x1B.toByte() && bytes[it + 1] == 0x45.toByte() && bytes[it + 2] == 0x00.toByte()
+        }
+        assertFalse("BOLD mode should keep bold active across test receipt", hasBoldOff)
+
+        // Confirm no RJ11 cash drawer pulse ESC p (1B 70)
+        val hasDrawerKick = (0 until bytes.size - 1).any {
+            bytes[it] == 0x1B.toByte() && bytes[it + 1] == 0x70.toByte()
+        }
+        assertFalse("Thermal receipt must never emit automatic drawer kick pulse", hasDrawerKick)
+
+        val textReceipt = EscPosFormatter.buildTextReceipt(
+            rawText = "Ringkasan Shift",
+            paperWidth = PaperWidth.MM_58,
+            darkness = PrintDarkness.LIGHT,
+            feedLines = 2
+        )
+        val textTail = textReceipt.copyOfRange(textReceipt.size - 7, textReceipt.size)
+        assertEquals(0x1B.toByte(), textTail[0])
+        assertEquals(0x64.toByte(), textTail[1])
+        assertEquals(2.toByte(), textTail[2])
+    }
+
+    @Test
+    fun `drawer history codec round trips qris and transfer totals with backward compatibility`() {
+        val now = TimeUnit.DAYS.toMillis(30)
+        val withNonCash = DrawerHistoryEntry(
+            id = "nc1",
+            timestampMs = now - TimeUnit.HOURS.toMillis(1),
+            dateTimeLabel = "31/12/2026 16:00",
+            shiftLabel = "Shift Sore",
+            totalCash = 400_000L,
+            modalAmount = 100_000L,
+            netCash = 300_000L,
+            summaryText = "Non-cash",
+            qrisTotal = 185_000L,
+            transferTotal = 75_000L
+        )
+        val encoded = DrawerHistoryCodec.encode(listOf(withNonCash))
+        val decoded = DrawerHistoryCodec.decode(encoded, nowMs = now)
+        assertEquals(1, decoded.size)
+        assertEquals(185_000L, decoded[0].qrisTotal)
+        assertEquals(75_000L, decoded[0].transferTotal)
+
+        val legacyJson = """[{"id":"old1","timestampMs":${now - 1000L},"dateTimeLabel":"31/12/2026 10:00","shiftLabel":"Shift Pagi","totalCash":200000,"modalAmount":50000,"netCash":150000,"summaryText":"Legacy"}]"""
+        val legacyDecoded = DrawerHistoryCodec.decode(legacyJson, nowMs = now)
+        assertEquals(1, legacyDecoded.size)
+        assertEquals(0L, legacyDecoded[0].qrisTotal)
+        assertEquals(0L, legacyDecoded[0].transferTotal)
+    }
+
+    @Test
+    fun `settings backup codec round trips outlet name and handles missing legacy field`() {
+        val data = SettingsBackupData(
+            activeCashierName = "Dina",
+            textZoom = 105,
+            outletName = "  Cabang Dago  "
+        )
+        val restored = SettingsBackupCodec.decode(SettingsBackupCodec.encode(data))
+        assertEquals("Cabang Dago", restored?.outletName)
+
+        val legacy = SettingsBackupCodec.decode("""{"app":"Judes Kasir","version":1,"textZoom":100}""")
+        assertNull(legacy?.outletName)
+    }
+
+    @Test
+    fun `shift and weekly recap builders include outlet header and non cash totals`() {
+        val shiftReport = ShiftRecapBuilder.buildCombinedReport(
+            shiftLabel = "Shift Sore",
+            dateTimeLabel = "31/12/2026 21:55",
+            openDone = 4,
+            openTotal = 4,
+            closeDone = 3,
+            closeTotal = 4,
+            latestDrawer = null,
+            latestNote = "",
+            latestNoteMeta = "",
+            cashierName = "Sari",
+            outletName = "Cabang Cihaurbeuti"
+        )
+        assertTrue(shiftReport.contains("Outlet: Cabang Cihaurbeuti"))
+
+        val drawers = listOf(
+            DrawerHistoryEntry(
+                id = "w1",
+                timestampMs = 2L,
+                dateTimeLabel = "31/12/2026 14:00",
+                shiftLabel = "Shift Pagi",
+                totalCash = 350_000L,
+                modalAmount = 100_000L,
+                netCash = 250_000L,
+                summaryText = "Pagi",
+                qrisTotal = 120_000L,
+                transferTotal = 40_000L
+            ),
+            DrawerHistoryEntry(
+                id = "w2",
+                timestampMs = 1L,
+                dateTimeLabel = "30/12/2026 21:00",
+                shiftLabel = "Shift Sore",
+                totalCash = 400_000L,
+                modalAmount = 100_000L,
+                netCash = 300_000L,
+                summaryText = "Sore",
+                qrisTotal = 80_000L,
+                transferTotal = 10_000L
+            )
+        )
+        val weekly = WeeklyRecapBuilder.build(
+            drawerEntries = drawers,
+            pettyEntries = emptyList(),
+            generatedAtLabel = "31/12/2026 22:00",
+            cashierName = "Sari",
+            outletName = "Cabang Cihaurbeuti"
+        )
+        assertEquals(200_000L, weekly.totalQris)
+        assertEquals(50_000L, weekly.totalTransfer)
+        assertTrue(weekly.reportText.contains("Outlet: Cabang Cihaurbeuti"))
+        assertTrue(weekly.reportText.contains("Total QRIS     : Rp200.000"))
+        assertTrue(weekly.reportText.contains("Total Transfer : Rp50.000"))
+    }
+
+    @Test
+    fun `offline order code generator formats codes and avoids collisions after deletions`() {
+        assertEquals("LKL-261231-001", OfflineOrderCodeGenerator.nextCode("2026-12-31", 1))
+        assertEquals("LKL-261231-012", OfflineOrderCodeGenerator.nextCode("2026-12-31", 12))
+        assertEquals(1, OfflineOrderCodeGenerator.nextSequenceFromCodes(emptyList()))
+        assertEquals(
+            4,
+            OfflineOrderCodeGenerator.nextSequenceFromCodes(
+                listOf("LKL-261231-001", "LKL-261231-003")
+            )
+        )
+    }
+
+    @Test
+    fun `transaction items codec round trips items and ignores invalid rows`() {
+        val items = listOf(
+            TransactionLineItem("Bakmie Judes Level 2", 2, 18_000L),
+            TransactionLineItem("Es Teh Manis", 1, 5_000L)
+        )
+        val encoded = TransactionItemsCodec.encode(items)
+        val decoded = TransactionItemsCodec.decode(encoded)
+        assertEquals(items, decoded)
+        assertEquals(36_000L, decoded[0].subtotal)
+        assertEquals(emptyList<TransactionLineItem>(), TransactionItemsCodec.decode("{broken"))
+        assertEquals(emptyList<TransactionLineItem>(), TransactionItemsCodec.decode("   "))
+    }
+
+    @Test
+    fun `offline receipt formatter formats single receipt and batch payment totals`() {
+        val tx1 = LocalTransactionEntity(
+            id = 1L,
+            orderCode = "LKL-261231-001",
+            createdAtMs = 1_000L,
+            dateIso = "2026-12-31",
+            timeLabel = "14:20",
+            shiftLabel = "Shift Sore",
+            cashierName = "Sari",
+            outletName = "Cabang Cihaurbeuti",
+            orderType = OrderType.TAKE_AWAY.name,
+            paymentMethod = PaymentMethod.TUNAI.name,
+            itemsJson = TransactionItemsCodec.encode(
+                listOf(TransactionLineItem("Bakmie Original", 2, 15_000L))
+            ),
+            totalAmount = 30_000L,
+            paidAmount = 50_000L,
+            changeAmount = 20_000L,
+            note = "Pedas sedang",
+            syncStatus = TransactionSyncStatus.PENDING_SYNC.name,
+            createdOffline = true
+        )
+        val tx2 = tx1.copy(
+            id = 2L,
+            orderCode = "LKL-261231-002",
+            paymentMethod = PaymentMethod.QRIS.name,
+            totalAmount = 25_000L,
+            paidAmount = 25_000L,
+            changeAmount = 0L,
+            syncStatus = TransactionSyncStatus.SYNCED.name
+        )
+
+        val receipt = OfflineReceiptFormatter.formatReceiptText(tx1)
+        assertTrue(receipt.contains("Cabang Cihaurbeuti"))
+        assertTrue(receipt.contains("LKL-261231-001"))
+        assertTrue(receipt.contains("Bungkus"))
+        assertTrue(receipt.contains("Bakmie Original"))
+        assertTrue(receipt.contains("Rp30.000"))
+        assertTrue(receipt.contains("Rp20.000"))
+        assertTrue(receipt.contains("Tersimpan lokal"))
+
+        val batch = OfflineReceiptFormatter.formatBatchSummary(
+            transactions = listOf(tx1, tx2),
+            outletName = "Cabang Cihaurbeuti",
+            generatedAtLabel = "31/12/2026 15:00"
+        )
+        assertTrue(batch.contains("Jumlah Transaksi : 2"))
+        assertTrue(batch.contains("Belum Sinkron    : 1"))
+        assertTrue(batch.contains("Total Omzet      : Rp55.000"))
+        assertTrue(batch.contains("- Tunai          : Rp30.000"))
+        assertTrue(batch.contains("- QRIS           : Rp25.000"))
+    }
+
+    @Test
+    fun `printer bridge script exposes async bluetooth picker callbacks and availability check`() {
+        val script = KasirPrinterBridgeScript.SCRIPT
+        assertTrue(script.contains("requestBluetoothPrinterAsync"))
+        assertTrue(script.contains("__judesResolveBtRequest"))
+        assertTrue(script.contains("__judesRejectBtRequest"))
+        assertTrue(script.contains("isBluetoothAvailable"))
+        assertTrue(script.contains("normalizeUuid"))
+    }
+
+    @Test
+    fun `bluetooth error formatter converts socket read timeout into clear Indonesian message`() {
+        val friendly = BluetoothErrorFormatter.toFriendlyMessage(
+            "read failed, socket might closed or timeout, read ret: -1"
+        )
+        assertFalse(friendly.contains("read ret"))
+        assertTrue(friendly.contains("Koneksi printer terputus"))
+
+        val btOff = BluetoothErrorFormatter.toFriendlyMessage("Bluetooth belum aktif")
+        assertTrue(btOff.contains("Bluetooth HP sedang mati"))
+
+        val perm = BluetoothErrorFormatter.toFriendlyMessage("Izin Bluetooth belum diberikan")
+        assertTrue(perm.contains("Izin Bluetooth"))
+    }
+
+    @Test
+    fun `trimmed raster encoder strips empty edges and skips blank gaps with ESC J`() {
+        val raw = EscPosRasterEncoder.encodeMonochrome(
+            widthPx = 384,
+            heightPx = 120,
+            isBlack = { x, y -> (y == 30 || y == 90) && x in 0..7 }
+        )
+        val trimmed = EscPosRasterEncoder.encodeTrimmedMonochrome(
+            widthPx = 384,
+            heightPx = 120,
+            isBlack = { x, y -> (y == 30 || y == 90) && x in 0..7 },
+            blankRunSkipThreshold = 24
+        )
+        assertTrue(
+            "Expected trimmed receipt (${trimmed.size}) to be much smaller than untrimmed (${raw.size})",
+            trimmed.size < raw.size / 4
+        )
+        val hasEscJ = (0 until trimmed.size - 2).any {
+            trimmed[it] == 0x1B.toByte() && trimmed[it + 1] == 0x4A.toByte() && trimmed[it + 2] == 59.toByte()
+        }
+        assertTrue("Expected ESC J 59 dot-feed skip between row 30 and row 90", hasEscJ)
     }
 }

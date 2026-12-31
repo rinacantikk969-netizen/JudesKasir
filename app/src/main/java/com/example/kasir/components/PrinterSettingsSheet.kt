@@ -27,12 +27,15 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.SettingsBluetooth
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -40,6 +43,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -59,8 +63,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.kasir.BluetoothLoadStatus
+import com.example.kasir.DiscoveredPrinter
 import com.example.kasir.PairedPrinter
 import com.example.kasir.PaperWidth
+import com.example.kasir.PrintDarkness
 import com.example.kasir.PrinterConnectionMode
 import com.example.kasir.UsbPrinterInfo
 
@@ -70,21 +76,39 @@ fun PrinterSettingsSheet(
     printerMode: PrinterConnectionMode,
     bluetoothStatus: BluetoothLoadStatus,
     pairedPrinters: List<PairedPrinter>,
+    isScanningBluetooth: Boolean,
+    hasScannedBluetooth: Boolean,
+    discoveredPrinters: List<DiscoveredPrinter>,
+    bluetoothScanPermissionRequired: Boolean,
+    bondingPrinterAddress: String?,
     selectedPrinterAddress: String?,
     usbPrinters: List<UsbPrinterInfo>,
     selectedUsbDeviceName: String?,
     paperWidth: PaperWidth,
+    printDarkness: PrintDarkness,
+    printFeedLines: Int,
+    outletName: String,
+    hasLastPrintedReceipt: Boolean,
+    lastPrintedLabel: String,
+    lastPrintedTime: String,
     isPrinting: Boolean,
     hasKioskPin: Boolean,
     onDismiss: () -> Unit,
     onSelectPrinterMode: (PrinterConnectionMode) -> Unit,
     onRequestBluetoothPermission: () -> Unit,
+    onStartBluetoothScan: () -> Unit,
+    onStopBluetoothScan: () -> Unit,
+    onPairAndSelectPrinter: (DiscoveredPrinter) -> Unit,
     onOpenBluetoothSettings: () -> Unit,
     onRefreshPrinters: () -> Unit,
     onRefreshUsbPrinters: () -> Unit,
     onSelectPrinter: (PairedPrinter) -> Unit,
     onSelectUsbPrinter: (UsbPrinterInfo) -> Unit,
     onSelectPaperWidth: (PaperWidth) -> Unit,
+    onSelectPrintDarkness: (PrintDarkness) -> Unit,
+    onSelectPrintFeedLines: (Int) -> Unit,
+    onSaveOutletName: (String) -> Unit,
+    onReprintLastReceipt: () -> Unit,
     onTestPrint: () -> Unit,
     onPrintPageThermal: () -> Unit,
     onPrintSystemPdf: () -> Unit,
@@ -98,6 +122,7 @@ fun PrinterSettingsSheet(
     }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var confirmClearPin by remember { mutableStateOf(false) }
+    var outletInput by remember(outletName) { mutableStateOf(outletName) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -165,6 +190,121 @@ fun PrinterSettingsSheet(
                             .height(48.dp)
                             .testTag("paper_width_${width.mm}")
                     )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Print darkness selector (Terang / Standar / Pekat)
+            Text(
+                text = stringResource(R.string.printer_darkness_label),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                PrintDarkness.entries.forEach { level ->
+                    val selected = printDarkness == level
+                    val label = when (level) {
+                        PrintDarkness.LIGHT -> stringResource(R.string.printer_darkness_light)
+                        PrintDarkness.NORMAL -> stringResource(R.string.printer_darkness_normal)
+                        PrintDarkness.BOLD -> stringResource(R.string.printer_darkness_bold)
+                    }
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onSelectPrintDarkness(level) },
+                        label = {
+                            Text(
+                                text = label,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("print_darkness_${level.name.lowercase()}")
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Paper end feed lines selector (2 / 4 / 6)
+            Text(
+                text = stringResource(R.string.printer_feed_label),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                listOf(2, 4, 6).forEach { lines ->
+                    val selected = printFeedLines == lines
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onSelectPrintFeedLines(lines) },
+                        label = {
+                            Text(
+                                text = stringResource(R.string.printer_feed_option, lines),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("print_feed_$lines")
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Outlet / branch header shown on shift reports & test receipts
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = outletInput,
+                    onValueChange = { outletInput = it.take(40) },
+                    label = { Text(stringResource(R.string.printer_outlet_label)) },
+                    placeholder = { Text(stringResource(R.string.printer_outlet_hint)) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("printer_outlet_input")
+                )
+                FilledTonalButton(
+                    onClick = { onSaveOutletName(outletInput) },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .height(52.dp)
+                        .testTag("printer_outlet_save_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Save,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(stringResource(R.string.printer_outlet_save))
                 }
             }
 
@@ -390,6 +530,26 @@ fun PrinterSettingsSheet(
                 }
 
                 BluetoothLoadStatus.Ready -> {
+                    NearbyBluetoothSection(
+                        isScanning = isScanningBluetooth,
+                        hasScanned = hasScannedBluetooth,
+                        discoveredPrinters = discoveredPrinters,
+                        scanPermissionRequired = bluetoothScanPermissionRequired,
+                        bondingAddress = bondingPrinterAddress,
+                        selectedPrinterAddress = selectedPrinterAddress,
+                        onStartScan = onStartBluetoothScan,
+                        onStopScan = onStopBluetoothScan,
+                        onPairAndSelect = onPairAndSelectPrinter
+                    )
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = stringResource(R.string.printer_paired_title),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+
                     if (pairedPrinters.isEmpty()) {
                         StatusInfoCard(
                             icon = Icons.Rounded.SettingsBluetooth,
@@ -523,6 +683,35 @@ fun PrinterSettingsSheet(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(stringResource(R.string.printer_test_print))
                 }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // One-tap reprint last receipt
+            OutlinedButton(
+                onClick = onReprintLastReceipt,
+                enabled = !isPrinting && hasActivePrinter && hasLastPrintedReceipt,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("printer_reprint_last_button"),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Replay,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (hasLastPrintedReceipt) {
+                        "${stringResource(R.string.printer_reprint_last)} · $lastPrintedLabel ($lastPrintedTime)"
+                    } else {
+                        stringResource(R.string.printer_reprint_last)
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             Spacer(modifier = Modifier.height(8.dp))

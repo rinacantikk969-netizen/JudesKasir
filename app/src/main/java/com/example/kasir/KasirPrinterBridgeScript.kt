@@ -56,10 +56,24 @@ object KasirPrinterBridgeScript {
                 }
             }
 
+            function normalizeUuid(uuid, fallback) {
+                if (uuid === undefined || uuid === null || uuid === '') return fallback;
+                if (typeof uuid === 'number') {
+                    var hex = uuid.toString(16);
+                    while (hex.length < 4) hex = '0' + hex;
+                    return '0000' + hex + '-0000-1000-8000-00805f9b34fb';
+                }
+                return String(uuid);
+            }
+
+            window.__judesPendingBtRequests = window.__judesPendingBtRequests || {};
+            var btReqCounter = 1;
+
             function createMockCharacteristic(uuid) {
                 var noop = function() {};
+                var normalized = normalizeUuid(uuid, '00002af1-0000-1000-8000-00805f9b34fb');
                 return {
-                    uuid: uuid || '00002af1-0000-1000-8000-00805f9b34fb',
+                    uuid: normalized,
                     properties: {
                         write: true,
                         writeWithoutResponse: true,
@@ -78,9 +92,10 @@ object KasirPrinterBridgeScript {
             }
 
             function createMockService(uuid) {
+                var normalized = normalizeUuid(uuid, '000018f0-0000-1000-8000-00805f9b34fb');
                 var ch = createMockCharacteristic('00002af1-0000-1000-8000-00805f9b34fb');
                 return {
-                    uuid: uuid || '000018f0-0000-1000-8000-00805f9b34fb',
+                    uuid: normalized,
                     isPrimary: true,
                     getCharacteristic: function(cu) { return Promise.resolve(createMockCharacteristic(cu)); },
                     getCharacteristics: function() { return Promise.resolve([ch]); }
@@ -105,10 +120,20 @@ object KasirPrinterBridgeScript {
                 };
                 device.gatt = {
                     device: device,
-                    connected: true,
+                    connected: !!meta.connected,
                     connect: function() {
-                        device.gatt.connected = true;
-                        return Promise.resolve(device.gatt);
+                        var fresh = getPrinterMeta();
+                        if (fresh.connected && fresh.mode === 'BLUETOOTH') {
+                            device.id = fresh.address || device.id;
+                            device.name = fresh.name || device.name;
+                            device.gatt.connected = true;
+                            return Promise.resolve(device.gatt);
+                        }
+                        if (meta.connected) {
+                            device.gatt.connected = true;
+                            return Promise.resolve(device.gatt);
+                        }
+                        return Promise.reject(new DOMException('Printer Bluetooth belum terhubung.', 'NetworkError'));
                     },
                     disconnect: function() {
                         device.gatt.connected = false;
@@ -122,22 +147,59 @@ object KasirPrinterBridgeScript {
                 return device;
             }
 
-            // 1. Web Bluetooth polyfill -> native Bluetooth Classic SPP / active printer bridge
+            window.__judesResolveBtRequest = function(requestId, printerMeta) {
+                var pending = window.__judesPendingBtRequests[requestId];
+                if (!pending) return;
+                delete window.__judesPendingBtRequests[requestId];
+                var meta = printerMeta;
+                if (typeof meta === 'string') {
+                    try { meta = JSON.parse(meta); } catch (e) { meta = getPrinterMeta(); }
+                }
+                if (meta && meta.connected) {
+                    pending.resolve(createMockBtDevice(meta));
+                } else {
+                    pending.reject(new DOMException('Printer Bluetooth belum dipilih.', 'NotFoundError'));
+                }
+            };
+
+            window.__judesRejectBtRequest = function(requestId, reason) {
+                var pending = window.__judesPendingBtRequests[requestId];
+                if (!pending) return;
+                delete window.__judesPendingBtRequests[requestId];
+                pending.reject(new DOMException(reason || 'Koneksi printer Bluetooth dibatalkan.', 'NotFoundError'));
+            };
+
+            // 1. Web Bluetooth polyfill -> dedicated Bluetooth picker + Classic SPP bridge
             var btShim = {
-                getAvailability: function() { return Promise.resolve(true); },
+                getAvailability: function() {
+                    try {
+                        if (window.AndroidPrinter.isBluetoothAvailable) {
+                            return Promise.resolve(!!window.AndroidPrinter.isBluetoothAvailable());
+                        }
+                    } catch (e) {}
+                    return Promise.resolve(true);
+                },
                 getDevices: function() {
                     var meta = getPrinterMeta();
-                    return Promise.resolve(meta.connected ? [createMockBtDevice(meta)] : []);
+                    return Promise.resolve(
+                        meta.connected && meta.mode === 'BLUETOOTH' ? [createMockBtDevice(meta)] : []
+                    );
                 },
                 requestDevice: function() {
                     return new Promise(function(resolve, reject) {
                         try {
+                            if (window.AndroidPrinter.requestBluetoothPrinterAsync) {
+                                var reqId = 'bt_' + Date.now() + '_' + (btReqCounter++);
+                                window.__judesPendingBtRequests[reqId] = { resolve: resolve, reject: reject };
+                                window.AndroidPrinter.requestBluetoothPrinterAsync(reqId);
+                                return;
+                            }
                             var ready = window.AndroidPrinter.requestBluetoothPrinter();
                             var meta = getPrinterMeta();
                             if (ready && meta.connected) {
                                 resolve(createMockBtDevice(meta));
                             } else {
-                                reject(new DOMException('Pilih printer Bluetooth di panel Printer Judes Kasir lalu ketuk ulang.', 'NotFoundError'));
+                                reject(new DOMException('Pilih printer Bluetooth lalu coba kembali.', 'NotFoundError'));
                             }
                         } catch (e) {
                             reject(e);

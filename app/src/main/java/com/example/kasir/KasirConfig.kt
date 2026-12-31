@@ -70,5 +70,8 @@ object KasirConfig {
     const val KEY_CASHIER_LIST = "saved_cashier_list_json"
     const val KEY_PETTY_CASH_HISTORY = "petty_cash_history_json"
     const val KEY_DEFAULT_MODAL_AMOUNT = "default_modal_amount"
+    const val KEY_PRINT_DARKNESS = "printer_darkness_level"
+    const val KEY_PRINT_FEED_LINES = "printer_feed_lines"
+    const val KEY_OUTLET_NAME = "store_outlet_name"
     const val PRINT_BRIDGE_NAME = "AndroidPrinter"
 }

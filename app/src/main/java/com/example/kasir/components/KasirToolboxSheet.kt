@@ -34,6 +34,8 @@ import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.PointOfSale
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SettingsBluetooth
@@ -87,6 +89,13 @@ fun KasirToolboxSheet(
     openTotal: Int,
     closeDone: Int,
     closeTotal: Int,
+    hasLastPrintedReceipt: Boolean,
+    lastPrintedLabel: String,
+    lastPrintedTime: String,
+    localTxTodayCount: Int,
+    localTxPendingCount: Int,
+    onOpenLocalTransactions: () -> Unit,
+    onReprintLastReceipt: () -> Unit,
     onOpenCalculator: () -> Unit,
     onOpenCashDrawer: () -> Unit,
     onOpenPettyCash: () -> Unit,
@@ -121,6 +130,32 @@ fun KasirToolboxSheet(
     val errorBg = MaterialTheme.colorScheme.errorContainer
 
     val opsTiles = listOf(
+        ToolboxTileData(
+            title = stringResource(R.string.toolbox_local_tx_short),
+            subtitle = if (localTxPendingCount > 0) {
+                stringResource(R.string.toolbox_local_tx_desc, localTxTodayCount, localTxPendingCount)
+            } else {
+                stringResource(R.string.toolbox_local_tx_desc_clean, localTxTodayCount)
+            },
+            icon = Icons.Rounded.PointOfSale,
+            iconTint = if (localTxPendingCount > 0) error else primary,
+            badgeBg = if (localTxPendingCount > 0) errorBg else primaryBg,
+            testTag = "toolbox_local_tx",
+            onClick = { onDismiss(); onOpenLocalTransactions() }
+        ),
+        ToolboxTileData(
+            title = stringResource(R.string.toolbox_reprint_short),
+            subtitle = if (hasLastPrintedReceipt) {
+                "$lastPrintedLabel · $lastPrintedTime"
+            } else {
+                stringResource(R.string.toolbox_reprint_empty)
+            },
+            icon = Icons.Rounded.Replay,
+            iconTint = primary,
+            badgeBg = primaryBg,
+            testTag = "toolbox_reprint_last",
+            onClick = { onDismiss(); onReprintLastReceipt() }
+        ),
         ToolboxTileData(
             title = stringResource(R.string.toolbox_calculator_short),
             subtitle = stringResource(R.string.toolbox_calculator_desc),

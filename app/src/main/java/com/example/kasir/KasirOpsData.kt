@@ -22,7 +22,9 @@ data class DrawerHistoryEntry(
     val netCash: Long,
     val summaryText: String,
     val expectedCash: Long? = null,
-    val variance: Long? = null
+    val variance: Long? = null,
+    val qrisTotal: Long = 0L,
+    val transferTotal: Long = 0L
 )
 
 data class CashDrawerReconciliation(
@@ -99,7 +101,8 @@ data class SettingsBackupData(
     val cashierNames: List<String>? = null,
     val activeCashierName: String = "",
     val textZoom: Int = 100,
-    val defaultModalAmount: Long? = null
+    val defaultModalAmount: Long? = null,
+    val outletName: String? = null
 )
 
 data class ShiftSlot(
@@ -269,6 +272,12 @@ object DrawerHistoryCodec {
             if (entry.variance != null) {
                 obj.put("variance", entry.variance)
             }
+            if (entry.qrisTotal > 0L) {
+                obj.put("qrisTotal", entry.qrisTotal)
+            }
+            if (entry.transferTotal > 0L) {
+                obj.put("transferTotal", entry.transferTotal)
+            }
             array.put(obj)
         }
         return array.toString()
@@ -299,7 +308,9 @@ object DrawerHistoryCodec {
                         netCash = obj.optLong("netCash", 0L),
                         summaryText = obj.optString("summaryText"),
                         expectedCash = expectedCash,
-                        variance = variance
+                        variance = variance,
+                        qrisTotal = obj.optLong("qrisTotal", 0L).coerceAtLeast(0L),
+                        transferTotal = obj.optLong("transferTotal", 0L).coerceAtLeast(0L)
                     )
                 )
             }
@@ -479,6 +490,9 @@ object SettingsBackupCodec {
         if (data.defaultModalAmount != null) {
             root.put("defaultModalAmount", data.defaultModalAmount.coerceAtLeast(0L))
         }
+        if (data.outletName != null) {
+            root.put("outletName", data.outletName.trim())
+        }
         return root.toString()
     }
 
@@ -503,6 +517,9 @@ object SettingsBackupCodec {
             val defaultModalAmount = if (root.has("defaultModalAmount") && !root.isNull("defaultModalAmount")) {
                 root.optLong("defaultModalAmount", 0L).coerceAtLeast(0L)
             } else null
+            val outletName = if (root.has("outletName") && !root.isNull("outletName")) {
+                root.optString("outletName", "").trim()
+            } else null
             val zoom = root.optInt("textZoom", 100).coerceIn(85, 125)
             SettingsBackupData(
                 version = root.optInt("version", 1),
@@ -512,7 +529,8 @@ object SettingsBackupCodec {
                 cashierNames = cashierNames,
                 activeCashierName = root.optString("activeCashierName", "").trim(),
                 textZoom = zoom,
-                defaultModalAmount = defaultModalAmount
+                defaultModalAmount = defaultModalAmount,
+                outletName = outletName
             )
         } catch (_: Exception) {
             null
@@ -532,10 +550,14 @@ object ShiftRecapBuilder {
         latestNote: String,
         latestNoteMeta: String,
         cashierName: String = "",
-        pettyCashToday: List<PettyCashEntry> = emptyList()
+        pettyCashToday: List<PettyCashEntry> = emptyList(),
+        outletName: String = ""
     ): String {
         val sb = StringBuilder()
         sb.appendLine("BAKMIE JUDES - LAPORAN TUTUP SHIFT")
+        if (outletName.isNotBlank()) {
+            sb.appendLine("Outlet: ${outletName.trim()}")
+        }
         sb.appendLine("$shiftLabel | $dateTimeLabel")
         if (cashierName.isNotBlank()) {
             sb.appendLine("Kasir: ${cashierName.trim()}")
@@ -633,6 +655,8 @@ data class WeeklyRecapSummary(
     val totalPettyCash: Long,
     val varianceEntryCount: Int,
     val totalVariance: Long?,
+    val totalQris: Long = 0L,
+    val totalTransfer: Long = 0L,
     val dailyBreakdown: List<WeeklyDaySummary>,
     val reportText: String
 )
@@ -642,13 +666,16 @@ object WeeklyRecapBuilder {
         drawerEntries: List<DrawerHistoryEntry>,
         pettyEntries: List<PettyCashEntry>,
         generatedAtLabel: String,
-        cashierName: String = ""
+        cashierName: String = "",
+        outletName: String = ""
     ): WeeklyRecapSummary {
         val nf = java.text.NumberFormat.getNumberInstance(java.util.Locale.forLanguageTag("id-ID"))
         fun rp(amount: Long): String = "Rp${nf.format(amount)}"
 
         val totalCashSum = drawerEntries.sumOf { it.totalCash }
         val totalNetCash = drawerEntries.sumOf { it.netCash }
+        val totalQris = drawerEntries.sumOf { it.qrisTotal.coerceAtLeast(0L) }
+        val totalTransfer = drawerEntries.sumOf { it.transferTotal.coerceAtLeast(0L) }
         val totalPettyCash = pettyEntries.sumOf { it.amount }
         val varianceEntries = drawerEntries.filter { it.variance != null }
         val totalVariance = if (varianceEntries.isNotEmpty()) {
@@ -678,6 +705,9 @@ object WeeklyRecapBuilder {
 
         val sb = StringBuilder()
         sb.appendLine("BAKMIE JUDES - REKAP 7 HARI")
+        if (outletName.isNotBlank()) {
+            sb.appendLine("Outlet: ${outletName.trim()}")
+        }
         sb.appendLine("Dibuat: $generatedAtLabel")
         if (cashierName.isNotBlank()) {
             sb.appendLine("Kasir: ${cashierName.trim()}")
@@ -687,6 +717,12 @@ object WeeklyRecapBuilder {
         sb.appendLine("- Shift Tercatat : ${drawerEntries.size} rekap")
         sb.appendLine("- Total Laci     : ${rp(totalCashSum)}")
         sb.appendLine("- Total Setoran  : ${rp(totalNetCash)}")
+        if (totalQris > 0L) {
+            sb.appendLine("- Total QRIS     : ${rp(totalQris)}")
+        }
+        if (totalTransfer > 0L) {
+            sb.appendLine("- Total Transfer : ${rp(totalTransfer)}")
+        }
         sb.appendLine("- Kas Keluar     : ${rp(totalPettyCash)} (${pettyEntries.size} catatan)")
         if (totalVariance != null) {
             sb.appendLine("- Selisih Total  : ${CashDrawerReconciler.formatVarianceSummary(totalVariance)}")
@@ -713,6 +749,8 @@ object WeeklyRecapBuilder {
             totalPettyCash = totalPettyCash,
             varianceEntryCount = varianceEntries.size,
             totalVariance = totalVariance,
+            totalQris = totalQris,
+            totalTransfer = totalTransfer,
             dailyBreakdown = dailyBreakdown,
             reportText = sb.toString().trim()
         )

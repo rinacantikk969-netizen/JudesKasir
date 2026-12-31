@@ -199,7 +199,10 @@ fun SetKioskPinDialog(
 @Composable
 fun UnlockKioskDialog(
     onVerifyPin: (String) -> Boolean,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    titleText: String? = null,
+    descriptionText: String? = null,
+    submitLabel: String? = null
 ) {
     var input by remember { mutableStateOf("") }
     var showError by remember { mutableStateOf(false) }
@@ -240,13 +243,13 @@ fun UnlockKioskDialog(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Text(
-                    text = stringResource(R.string.kiosk_pin_unlock_title),
+                    text = titleText ?: stringResource(R.string.kiosk_pin_unlock_title),
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = stringResource(R.string.kiosk_pin_unlock_desc),
+                    text = descriptionText ?: stringResource(R.string.kiosk_pin_unlock_desc),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -317,7 +320,7 @@ fun UnlockKioskDialog(
                         ),
                         shape = RoundedCornerShape(12.dp)
                     ) {
-                        Text(stringResource(R.string.kiosk_unlock))
+                        Text(submitLabel ?: stringResource(R.string.kiosk_unlock))
                     }
                 }
             }

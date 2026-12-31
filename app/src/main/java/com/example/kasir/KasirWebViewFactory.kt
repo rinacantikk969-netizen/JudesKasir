@@ -36,6 +36,8 @@ class KasirPrintBridge(
     private val onPrintTextRequested: (String) -> Unit,
     private val onWriteEscPosBytes: (ByteArray) -> Unit,
     private val onRequestBluetoothPrinter: () -> Boolean,
+    private val onRequestBluetoothPrinterAsync: (String) -> Unit,
+    private val onIsBluetoothAvailable: () -> Boolean,
     private val onRequestUsbPrinter: () -> Boolean,
     private val onGetSelectedPrinterJson: () -> String
 ) {
@@ -77,6 +79,17 @@ class KasirPrintBridge(
     fun requestBluetoothPrinter(): Boolean = onRequestBluetoothPrinter()
 
     @JavascriptInterface
+    fun requestBluetoothPrinterAsync(requestId: String?) {
+        val safeId = requestId?.trim().orEmpty()
+        if (safeId.isNotEmpty()) {
+            onRequestBluetoothPrinterAsync(safeId)
+        }
+    }
+
+    @JavascriptInterface
+    fun isBluetoothAvailable(): Boolean = onIsBluetoothAvailable()
+
+    @JavascriptInterface
     fun requestUsbPrinter(): Boolean = onRequestUsbPrinter()
 
     @JavascriptInterface
@@ -93,6 +106,7 @@ object KasirWebViewHelper {
         initialUrl: String = KasirConfig.KASIR_URL,
         useSoftwareLayer: Boolean = false,
         textZoom: Int = 100,
+        isOnline: Boolean = true,
         onPageStarted: (String?) -> Unit,
         onProgressChanged: (Int) -> Unit,
         onPageFinished: (String?, String?, Boolean) -> Unit,
@@ -107,6 +121,8 @@ object KasirWebViewHelper {
         onPrintTextRequested: (String) -> Unit,
         onWriteEscPosBytes: (ByteArray) -> Unit,
         onRequestBluetoothPrinter: () -> Boolean,
+        onRequestBluetoothPrinterAsync: (String) -> Unit,
+        onIsBluetoothAvailable: () -> Boolean,
         onRequestUsbPrinter: () -> Boolean,
         onGetSelectedPrinterJson: () -> String
     ): WebView {
@@ -141,7 +157,11 @@ object KasirWebViewHelper {
             displayZoomControls = false
             builtInZoomControls = false
             this.textZoom = textZoom.coerceIn(85, 125)
-            cacheMode = WebSettings.LOAD_DEFAULT
+            cacheMode = if (isOnline) {
+                WebSettings.LOAD_DEFAULT
+            } else {
+                WebSettings.LOAD_CACHE_ELSE_NETWORK
+            }
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             mediaPlaybackRequiresUserGesture = false
             javaScriptCanOpenWindowsAutomatically = false
@@ -157,6 +177,10 @@ object KasirWebViewHelper {
                 onPrintTextRequested = { text -> webView.post { onPrintTextRequested(text) } },
                 onWriteEscPosBytes = { bytes -> onWriteEscPosBytes(bytes) },
                 onRequestBluetoothPrinter = { onRequestBluetoothPrinter() },
+                onRequestBluetoothPrinterAsync = { reqId ->
+                    webView.post { onRequestBluetoothPrinterAsync(reqId) }
+                },
+                onIsBluetoothAvailable = { onIsBluetoothAvailable() },
                 onRequestUsbPrinter = { onRequestUsbPrinter() },
                 onGetSelectedPrinterJson = { onGetSelectedPrinterJson() }
             ),
@@ -452,12 +476,15 @@ object KasirWebViewHelper {
         context: Context,
         rawHtml: String,
         paperWidth: PaperWidth,
+        darkness: PrintDarkness = PrintDarkness.NORMAL,
+        feedLines: Int = 4,
         onRendered: (Result<ByteArray>) -> Unit
     ) {
         val targetWidthPx = if (paperWidth == PaperWidth.MM_80) 576 else 384
         val wrapped = KasirPrinterBridgeScript.wrapReceiptHtml(rawHtml, paperWidth.mm)
         val offscreen = WebView(context)
         offscreen.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+        offscreen.setInitialScale(100)
         offscreen.settings.javaScriptEnabled = false
         offscreen.settings.loadsImagesAutomatically = true
         offscreen.settings.useWideViewPort = false
@@ -471,11 +498,11 @@ object KasirWebViewHelper {
                     if (completed) return@postDelayed
                     completed = true
                     try {
-                        val contentHeightCss = view.contentHeight.coerceAtLeast(100)
+                        val contentHeightCss = view.contentHeight.coerceAtLeast(80)
                         val densityScale = view.resources.displayMetrics.density.coerceAtLeast(1f)
                         val measuredHeight = (contentHeightCss * densityScale)
                             .toInt()
-                            .coerceIn(120, 4200)
+                            .coerceIn(100, 2600)
                         view.measure(
                             View.MeasureSpec.makeMeasureSpec(targetWidthPx, View.MeasureSpec.EXACTLY),
                             View.MeasureSpec.makeMeasureSpec(measuredHeight, View.MeasureSpec.EXACTLY)
@@ -489,7 +516,11 @@ object KasirWebViewHelper {
                         val canvas = Canvas(bitmap)
                         canvas.drawColor(android.graphics.Color.WHITE)
                         view.draw(canvas)
-                        val escPos = EscPosRasterEncoder.encodeBitmap(bitmap)
+                        val escPos = EscPosRasterEncoder.encodeBitmap(
+                            bitmap = bitmap,
+                            threshold = darkness.threshold,
+                            feedLines = feedLines
+                        )
                         bitmap.recycle()
                         onRendered(Result.success(escPos))
                     } catch (e: Exception) {
@@ -497,10 +528,35 @@ object KasirWebViewHelper {
                     } finally {
                         destroyWebViewSafely(view)
                     }
-                }, 260L)
+                }, 120L)
             }
         }
         offscreen.loadDataWithBaseURL(KasirConfig.BASE_URL, wrapped, "text/html", "UTF-8", null)
+    }
+
+    fun applyNetworkCacheMode(webView: WebView?, isOnline: Boolean) {
+        webView ?: return
+        webView.settings.cacheMode = if (isOnline) {
+            WebSettings.LOAD_DEFAULT
+        } else {
+            WebSettings.LOAD_CACHE_ELSE_NETWORK
+        }
+    }
+
+    fun resolveBluetoothRequest(webView: WebView?, requestId: String, printerJson: String) {
+        webView ?: return
+        val safeId = org.json.JSONObject.quote(requestId)
+        val safeJson = org.json.JSONObject.quote(printerJson)
+        val js = "window.__judesResolveBtRequest && window.__judesResolveBtRequest($safeId, $safeJson);"
+        webView.post { webView.evaluateJavascript(js, null) }
+    }
+
+    fun rejectBluetoothRequest(webView: WebView?, requestId: String, reason: String) {
+        webView ?: return
+        val safeId = org.json.JSONObject.quote(requestId)
+        val safeReason = org.json.JSONObject.quote(reason)
+        val js = "window.__judesRejectBtRequest && window.__judesRejectBtRequest($safeId, $safeReason);"
+        webView.post { webView.evaluateJavascript(js, null) }
     }
 
     private fun thermalMediaSize(paperWidth: PaperWidth): PrintAttributes.MediaSize {

@@ -6,6 +6,14 @@ import android.webkit.JsResult
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
+import com.example.kasir.local.JudesKasirDatabase
+import com.example.kasir.local.LocalMenuItemEntity
+import com.example.kasir.local.LocalTransactionEntity
+import com.example.kasir.local.LocalTransactionRepository
+import com.example.kasir.local.OfflineReceiptFormatter
+import com.example.kasir.local.OrderType
+import com.example.kasir.local.PaymentMethod
+import com.example.kasir.local.TransactionLineItem
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -19,6 +27,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
+import java.util.ArrayDeque
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
@@ -40,6 +49,22 @@ sealed interface JsDialogState {
         val message: String,
         val result: JsResult
     ) : JsDialogState
+}
+
+data class SnackbarEvent(
+    val message: String,
+    val actionLabel: String? = null,
+    val onAction: (() -> Unit)? = null
+)
+
+data class ProtectedPinAction(
+    val label: String,
+    val onVerified: () -> Unit
+)
+
+sealed interface WebBluetoothCallbackEvent {
+    data class Resolve(val requestId: String, val printerJson: String) : WebBluetoothCallbackEvent
+    data class Reject(val requestId: String, val reason: String) : WebBluetoothCallbackEvent
 }
 
 data class KasirUiState(
@@ -68,13 +93,25 @@ data class KasirUiState(
     val printerMode: PrinterConnectionMode = PrinterConnectionMode.BLUETOOTH,
     val bluetoothStatus: BluetoothLoadStatus = BluetoothLoadStatus.Ready,
     val pairedPrinters: List<PairedPrinter> = emptyList(),
+    val isScanningBluetooth: Boolean = false,
+    val hasScannedBluetooth: Boolean = false,
+    val discoveredPrinters: List<DiscoveredPrinter> = emptyList(),
+    val bluetoothScanPermissionRequired: Boolean = false,
+    val bondingPrinterAddress: String? = null,
     val selectedPrinterAddress: String? = null,
     val selectedPrinterName: String? = null,
     val usbPrinters: List<UsbPrinterInfo> = emptyList(),
     val selectedUsbDeviceName: String? = null,
     val selectedUsbDisplayName: String? = null,
     val paperWidth: PaperWidth = PaperWidth.MM_58,
+    val printDarkness: PrintDarkness = PrintDarkness.NORMAL,
+    val printFeedLines: Int = 4,
+    val outletName: String = "",
+    val hasLastPrintedReceipt: Boolean = false,
+    val lastPrintedLabel: String = "",
+    val lastPrintedTime: String = "",
     val isPrinting: Boolean = false,
+    val pendingProtectedActionLabel: String? = null,
     // Store counter utility state
     val batteryStatus: BatteryStatus = BatteryStatus(),
     val showCalculatorSheet: Boolean = false,
@@ -112,7 +149,15 @@ data class KasirUiState(
     val clockText: String = "",
     val isNearShiftEnd: Boolean = false,
     val lowBatteryDismissed: Boolean = false,
-    val shiftReminderDismissed: Boolean = false
+    val shiftReminderDismissed: Boolean = false,
+    // Dedicated Bluetooth picker for web "Pengaturan Printer Kasir"
+    val showWebBtPickerDialog: Boolean = false,
+    val webBtConnectingAddress: String? = null,
+    val webBtConnectionError: String? = null,
+    // Offline-first Room local transaction storage
+    val showLocalTxSheet: Boolean = false,
+    val localTransactions: List<LocalTransactionEntity> = emptyList(),
+    val savedMenuItems: List<LocalMenuItemEntity> = emptyList()
 )
 
 class KasirViewModel(application: Application) : AndroidViewModel(application) {
@@ -120,13 +165,26 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences(KasirConfig.PREFS_NAME, Context.MODE_PRIVATE)
     private val pinManager = KioskPinManager(prefs)
     private val printerManager = ThermalPrinterManager(appContext)
+    private val bluetoothScanner = BluetoothPrinterScanner(appContext)
     private val usbPrinterManager = UsbPrinterManager(appContext)
     private val networkMonitor = NetworkMonitor(appContext)
     private val batteryMonitor = BatteryMonitor(appContext)
+    private val localTxRepo = LocalTransactionRepository(
+        JudesKasirDatabase.getInstance(appContext).localTransactionDao()
+    )
 
     private val rawEscPosBuffer = ByteArrayOutputStream()
     private val rawEscPosLock = Any()
+    private val printQueueLock = Any()
+    private val pendingPrintQueue = ArrayDeque<Pair<ByteArray, String>>()
+    private var printWorkerJob: Job? = null
     private var rawFlushJob: Job? = null
+    private var scanTimeoutJob: Job? = null
+    private var lastPrintedBytes: ByteArray? = null
+    private var lastPrintErrorMsg: String = ""
+    private var lastPrintErrorAtMs: Long = 0L
+    private var pendingProtectedAction: ProtectedPinAction? = null
+    private var pendingWebBtRequestId: String? = null
 
     private var pendingEnterKioskAfterPinSetup = false
     private var sawOfflineState = false
@@ -146,6 +204,9 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             selectedUsbDeviceName = prefs.getString(KasirConfig.KEY_USB_DEVICE_NAME, null),
             selectedUsbDisplayName = prefs.getString(KasirConfig.KEY_USB_DISPLAY_NAME, null),
             paperWidth = PaperWidth.fromMm(prefs.getInt(KasirConfig.KEY_PAPER_WIDTH, 58)),
+            printDarkness = PrintDarkness.fromName(prefs.getString(KasirConfig.KEY_PRINT_DARKNESS, null)),
+            printFeedLines = prefs.getInt(KasirConfig.KEY_PRINT_FEED_LINES, 4).coerceIn(1, 8),
+            outletName = prefs.getString(KasirConfig.KEY_OUTLET_NAME, "").orEmpty().trim(),
             batteryStatus = batteryMonitor.currentStatus(),
             completedGuideSteps = prefs.getStringSet(KasirConfig.KEY_INSTALL_GUIDE_DONE, emptySet())
                 .orEmpty()
@@ -173,11 +234,18 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     )
     val uiState: StateFlow<KasirUiState> = _uiState.asStateFlow()
 
-    private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
-    val snackbarMessages: SharedFlow<String> = _snackbarMessages.asSharedFlow()
+    private val _snackbarEvents = MutableSharedFlow<SnackbarEvent>(extraBufferCapacity = 4)
+    val snackbarEvents: SharedFlow<SnackbarEvent> = _snackbarEvents.asSharedFlow()
+
+    private fun emitMessage(message: String) {
+        _snackbarEvents.tryEmit(SnackbarEvent(message = message))
+    }
 
     private val _autoReloadEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val autoReloadEvents: SharedFlow<Unit> = _autoReloadEvents.asSharedFlow()
+
+    private val _webBtCallbackEvents = MutableSharedFlow<WebBluetoothCallbackEvent>(extraBufferCapacity = 4)
+    val webBtCallbackEvents: SharedFlow<WebBluetoothCallbackEvent> = _webBtCallbackEvents.asSharedFlow()
 
     init {
         refreshPairedPrinters()
@@ -185,6 +253,20 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         observeNetworkStatus()
         observeBatteryStatus()
         observeClockAndShift()
+        observeLocalTransactions()
+    }
+
+    private fun observeLocalTransactions() {
+        viewModelScope.launch {
+            localTxRepo.allTransactions.collect { list ->
+                _uiState.update { it.copy(localTransactions = list) }
+            }
+        }
+        viewModelScope.launch {
+            localTxRepo.savedMenuItems.collect { items ->
+                _uiState.update { it.copy(savedMenuItems = items) }
+            }
+        }
     }
 
     private fun observeClockAndShift() {
@@ -529,7 +611,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun showMessage(message: String) {
-        _snackbarMessages.tryEmit(message)
+        emitMessage(message)
     }
 
     // Text zoom (85% - 125%)
@@ -657,11 +739,11 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         if (showToast) {
             if (safeAmount > 0L) {
                 val nf = java.text.NumberFormat.getNumberInstance(Locale.forLanguageTag("id-ID"))
-                _snackbarMessages.tryEmit(
+                emitMessage(
                     appContext.getString(R.string.drawer_modal_saved_toast, "Rp${nf.format(safeAmount)}")
                 )
             } else {
-                _snackbarMessages.tryEmit(appContext.getString(R.string.drawer_modal_cleared_toast))
+                emitMessage(appContext.getString(R.string.drawer_modal_cleared_toast))
             }
         }
     }
@@ -672,7 +754,9 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         netCash: Long,
         summaryText: String,
         expectedCash: Long? = null,
-        variance: Long? = null
+        variance: Long? = null,
+        qrisTotal: Long = 0L,
+        transferTotal: Long = 0L
     ) {
         val nowMs = System.currentTimeMillis()
         val safeModal = modalAmount.coerceAtLeast(0L)
@@ -686,7 +770,9 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             netCash = netCash,
             summaryText = summaryText,
             expectedCash = expectedCash,
-            variance = variance
+            variance = variance,
+            qrisTotal = qrisTotal.coerceAtLeast(0L),
+            transferTotal = transferTotal.coerceAtLeast(0L)
         )
         _uiState.update { state ->
             val updated = DrawerHistoryCodec.pruneToSevenDays(listOf(entry) + state.drawerHistory, nowMs)
@@ -699,7 +785,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             editor.apply()
             state.copy(drawerHistory = updated, defaultModalAmount = nextDefaultModal)
         }
-        _snackbarMessages.tryEmit(appContext.getString(R.string.drawer_saved_toast))
+        emitMessage(appContext.getString(R.string.drawer_saved_toast))
     }
 
     fun deleteDrawerHistory(entryId: String) {
@@ -710,7 +796,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 .apply()
             state.copy(drawerHistory = updated)
         }
-        _snackbarMessages.tryEmit(appContext.getString(R.string.drawer_history_deleted))
+        emitMessage(appContext.getString(R.string.drawer_history_deleted))
     }
 
     // Toolbox Hub
@@ -744,7 +830,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 showShiftScheduleDialog = false
             )
         }
-        _snackbarMessages.tryEmit(appContext.getString(R.string.shift_saved_toast))
+        emitMessage(appContext.getString(R.string.shift_saved_toast))
     }
 
     // Combined end-of-shift recap report
@@ -772,7 +858,8 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             latestNote = state.shiftNoteText,
             latestNoteMeta = state.shiftNoteMeta,
             cashierName = state.activeCashierName,
-            pettyCashToday = state.pettyCashHistory.filter { it.dateIso == today }
+            pettyCashToday = state.pettyCashHistory.filter { it.dateIso == today },
+            outletName = state.outletName
         )
     }
 
@@ -791,7 +878,8 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             drawerEntries = state.drawerHistory,
             pettyEntries = state.pettyCashHistory,
             generatedAtLabel = currentDateTimeLabel(),
-            cashierName = state.activeCashierName
+            cashierName = state.activeCashierName,
+            outletName = state.outletName
         )
     }
 
@@ -825,7 +913,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 .apply()
             state.copy(pettyCashHistory = updated)
         }
-        _snackbarMessages.tryEmit(appContext.getString(R.string.petty_saved_toast))
+        emitMessage(appContext.getString(R.string.petty_saved_toast))
     }
 
     fun deletePettyCashEntry(entryId: String) {
@@ -836,7 +924,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 .apply()
             state.copy(pettyCashHistory = updated)
         }
-        _snackbarMessages.tryEmit(appContext.getString(R.string.petty_deleted_toast))
+        emitMessage(appContext.getString(R.string.petty_deleted_toast))
     }
 
     // Active cashier profile & roster
@@ -863,7 +951,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 .apply()
             state.copy(savedCashiers = updated, activeCashierName = clean)
         }
-        _snackbarMessages.tryEmit(appContext.getString(R.string.cashier_saved_toast, clean))
+        emitMessage(appContext.getString(R.string.cashier_saved_toast, clean))
     }
 
     fun selectActiveCashier(name: String) {
@@ -875,7 +963,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             appContext.getString(R.string.cashier_saved_toast, clean)
         }
-        _snackbarMessages.tryEmit(msg)
+        emitMessage(msg)
     }
 
     fun deleteCashierName(name: String) {
@@ -913,7 +1001,8 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 cashierNames = state.savedCashiers,
                 activeCashierName = state.activeCashierName,
                 textZoom = state.textZoom,
-                defaultModalAmount = state.defaultModalAmount
+                defaultModalAmount = state.defaultModalAmount,
+                outletName = state.outletName
             )
         )
     }
@@ -928,6 +1017,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         val nextActiveCashier = data.activeCashierName.trim()
         val nextZoom = data.textZoom.coerceIn(85, 125)
         val nextDefaultModal = data.defaultModalAmount?.coerceAtLeast(0L) ?: state.defaultModalAmount
+        val nextOutletName = data.outletName?.trim() ?: state.outletName
 
         if (data.openItems != null) {
             editor.putString(KasirConfig.KEY_OPEN_ITEMS, ChecklistStorageCodec.encode(nextOpen))
@@ -944,6 +1034,9 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         if (data.defaultModalAmount != null) {
             editor.putLong(KasirConfig.KEY_DEFAULT_MODAL_AMOUNT, nextDefaultModal)
         }
+        if (data.outletName != null) {
+            editor.putString(KasirConfig.KEY_OUTLET_NAME, nextOutletName)
+        }
         editor.putString(KasirConfig.KEY_CASHIER_NAME, nextActiveCashier)
         editor.putInt(KasirConfig.KEY_TEXT_ZOOM, nextZoom)
         editor.apply()
@@ -959,10 +1052,11 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 activeCashierName = nextActiveCashier,
                 textZoom = nextZoom,
                 defaultModalAmount = nextDefaultModal,
+                outletName = nextOutletName,
                 showBackupDialog = false
             )
         }
-        _snackbarMessages.tryEmit(appContext.getString(R.string.backup_restored_toast))
+        emitMessage(appContext.getString(R.string.backup_restored_toast))
     }
 
     // Clear cache confirmation dialog
@@ -1018,7 +1112,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 shiftNotesHistory = updatedHistory
             )
         }
-        _snackbarMessages.tryEmit(appContext.getString(R.string.notes_saved_toast))
+        emitMessage(appContext.getString(R.string.notes_saved_toast))
     }
 
     fun clearShiftNote() {
@@ -1040,7 +1134,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 .apply()
             state.copy(shiftNotesHistory = updated)
         }
-        _snackbarMessages.tryEmit(appContext.getString(R.string.notes_history_deleted))
+        emitMessage(appContext.getString(R.string.notes_history_deleted))
     }
 
     // Dismissible operational alerts
@@ -1068,6 +1162,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun dismissPrinterSheet() {
+        releaseBluetoothScanner()
         _uiState.update { it.copy(showPrinterSheet = false) }
     }
 
@@ -1075,6 +1170,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         prefs.edit().putString(KasirConfig.KEY_PRINTER_MODE, mode.name).apply()
         _uiState.update { it.copy(printerMode = mode) }
         if (mode == PrinterConnectionMode.USB) {
+            releaseBluetoothScanner()
             refreshUsbPrinters()
         } else {
             refreshPairedPrinters()
@@ -1083,7 +1179,193 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshPairedPrinters() {
         val (status, printers) = printerManager.loadPairedPrinters()
-        _uiState.update { it.copy(bluetoothStatus = status, pairedPrinters = printers) }
+        val needsScanPerm = !bluetoothScanner.hasScanPermissions()
+        _uiState.update {
+            it.copy(
+                bluetoothStatus = status,
+                pairedPrinters = printers,
+                bluetoothScanPermissionRequired = needsScanPerm
+            )
+        }
+    }
+
+    fun requiredBluetoothScanPermissions(): Array<String> =
+        bluetoothScanner.requiredScanPermissions()
+
+    fun hasBluetoothScanPermissions(): Boolean =
+        bluetoothScanner.hasScanPermissions()
+
+    fun startBluetoothScan() {
+        when (val status = bluetoothScanner.isAdapterReady()) {
+            BluetoothLoadStatus.Unsupported,
+            BluetoothLoadStatus.BluetoothDisabled -> {
+                _uiState.update {
+                    it.copy(
+                        bluetoothStatus = status,
+                        isScanningBluetooth = false
+                    )
+                }
+            }
+            BluetoothLoadStatus.PermissionRequired -> {
+                _uiState.update {
+                    it.copy(
+                        bluetoothScanPermissionRequired = true,
+                        isScanningBluetooth = false
+                    )
+                }
+            }
+            BluetoothLoadStatus.Ready -> {
+                refreshPairedPrinters()
+                val activeBonding = _uiState.value.bondingPrinterAddress
+                _uiState.update { state ->
+                    val kept = if (activeBonding != null) {
+                        state.discoveredPrinters.filter { it.address.equals(activeBonding, ignoreCase = true) }
+                    } else {
+                        emptyList()
+                    }
+                    state.copy(
+                        bluetoothScanPermissionRequired = false,
+                        isScanningBluetooth = true,
+                        hasScannedBluetooth = true,
+                        discoveredPrinters = kept
+                    )
+                }
+                val started = bluetoothScanner.startDiscovery(::handleBluetoothScanEvent)
+                if (!started) {
+                    _uiState.update { it.copy(isScanningBluetooth = false) }
+                    emitMessage(appContext.getString(R.string.printer_scan_failed))
+                    return
+                }
+                scanTimeoutJob?.cancel()
+                scanTimeoutJob = viewModelScope.launch {
+                    delay(BLUETOOTH_SCAN_TIMEOUT_MS)
+                    stopBluetoothScan()
+                }
+            }
+        }
+    }
+
+    fun stopBluetoothScan() {
+        scanTimeoutJob?.cancel()
+        scanTimeoutJob = null
+        bluetoothScanner.cancelDiscoveryOnly()
+        _uiState.update { it.copy(isScanningBluetooth = false) }
+    }
+
+    private fun releaseBluetoothScanner() {
+        scanTimeoutJob?.cancel()
+        scanTimeoutJob = null
+        bluetoothScanner.stopAndRelease()
+        _uiState.update { it.copy(isScanningBluetooth = false, bondingPrinterAddress = null) }
+    }
+
+    fun pairAndSelectPrinter(printer: DiscoveredPrinter) {
+        stopBluetoothScan()
+        if (printer.isBonded) {
+            selectPrinter(PairedPrinter(printer.name, printer.address))
+            emitMessage(appContext.getString(R.string.printer_pair_success, printer.name))
+            return
+        }
+        when (bluetoothScanner.pairDevice(printer.address, ::handleBluetoothScanEvent)) {
+            BondResult.ALREADY_BONDED -> {
+                refreshPairedPrinters()
+                selectPrinter(PairedPrinter(printer.name, printer.address))
+                emitMessage(appContext.getString(R.string.printer_pair_success, printer.name))
+            }
+            BondResult.BONDING_STARTED -> {
+                _uiState.update { state ->
+                    val updated = state.discoveredPrinters.map { item ->
+                        if (item.address.equals(printer.address, ignoreCase = true)) {
+                            item.copy(isBonding = true)
+                        } else {
+                            item
+                        }
+                    }
+                    state.copy(
+                        bondingPrinterAddress = printer.address.uppercase(Locale.ROOT),
+                        discoveredPrinters = updated
+                    )
+                }
+                emitMessage(appContext.getString(R.string.printer_pair_started, printer.name))
+            }
+            BondResult.FAILED -> {
+                _uiState.update { state ->
+                    val updated = state.discoveredPrinters.map { item ->
+                        if (item.address.equals(printer.address, ignoreCase = true)) {
+                            item.copy(isBonding = false)
+                        } else {
+                            item
+                        }
+                    }
+                    state.copy(bondingPrinterAddress = null, discoveredPrinters = updated)
+                }
+                emitMessage(appContext.getString(R.string.printer_pair_failed, printer.name))
+            }
+        }
+    }
+
+    private fun handleBluetoothScanEvent(event: BluetoothScanEvent) {
+        when (event) {
+            BluetoothScanEvent.Started -> {
+                _uiState.update { it.copy(isScanningBluetooth = true) }
+            }
+            BluetoothScanEvent.Finished -> {
+                scanTimeoutJob?.cancel()
+                scanTimeoutJob = null
+                _uiState.update { it.copy(isScanningBluetooth = false) }
+            }
+            is BluetoothScanEvent.DeviceFound -> {
+                _uiState.update { state ->
+                    val pairedAddresses = state.pairedPrinters.map { it.address.uppercase(Locale.ROOT) }.toSet()
+                    val enriched = event.device.copy(
+                        isBonded = event.device.isBonded || pairedAddresses.contains(event.device.address.uppercase(Locale.ROOT))
+                    )
+                    state.copy(
+                        discoveredPrinters = BluetoothPrinterScorer.mergeAndSort(
+                            state.discoveredPrinters,
+                            enriched
+                        )
+                    )
+                }
+            }
+            is BluetoothScanEvent.BondChanged -> {
+                val targetAddr = event.address.uppercase(Locale.ROOT)
+                val wasBondingTarget = _uiState.value.bondingPrinterAddress
+                    ?.equals(targetAddr, ignoreCase = true) == true
+                _uiState.update { state ->
+                    val updated = state.discoveredPrinters.map { item ->
+                        if (item.address.equals(targetAddr, ignoreCase = true)) {
+                            item.copy(
+                                name = if (event.name.isNotBlank() && !event.name.equals(targetAddr, ignoreCase = true)) event.name else item.name,
+                                isBonded = event.bonded,
+                                isBonding = event.bonding
+                            )
+                        } else {
+                            item
+                        }
+                    }
+                    val nextBonding = if (event.bonding) targetAddr
+                    else if (state.bondingPrinterAddress?.equals(targetAddr, ignoreCase = true) == true) null
+                    else state.bondingPrinterAddress
+                    state.copy(
+                        discoveredPrinters = BluetoothPrinterScorer.sortDevices(updated),
+                        bondingPrinterAddress = nextBonding
+                    )
+                }
+                if (event.bonded) {
+                    refreshPairedPrinters()
+                    val bondedPrinter = PairedPrinter(event.name, targetAddr)
+                    if (_uiState.value.showWebBtPickerDialog) {
+                        connectWebBluetoothPrinter(bondedPrinter)
+                    } else {
+                        selectPrinter(bondedPrinter)
+                    }
+                    emitMessage(appContext.getString(R.string.printer_pair_success, event.name))
+                } else if (wasBondingTarget && !event.bonding) {
+                    emitMessage(appContext.getString(R.string.printer_pair_failed, event.name))
+                }
+            }
+        }
     }
 
     fun refreshUsbPrinters() {
@@ -1092,6 +1374,10 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectPrinter(printer: PairedPrinter) {
+        val previous = _uiState.value.selectedPrinterAddress
+        if (!previous.isNullOrBlank() && !previous.equals(printer.address, ignoreCase = true)) {
+            printerManager.closeActiveSocket()
+        }
         prefs.edit()
             .putString(KasirConfig.KEY_PRINTER_MODE, PrinterConnectionMode.BLUETOOTH.name)
             .putString(KasirConfig.KEY_PRINTER_ADDRESS, printer.address)
@@ -1159,6 +1445,92 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             .toString()
     }
 
+    fun isBluetoothAvailable(): Boolean = printerManager.isBluetoothAvailable()
+
+    /**
+     * Triggered exclusively by the web app's "Pengaturan Printer Kasir" -> "Printer Bluetooth".
+     * Always opens the dedicated compact Bluetooth picker dialog instead of "Printer Thermal Kios".
+     */
+    fun handleWebBluetoothRequestAsync(requestId: String) {
+        pendingWebBtRequestId = requestId
+        refreshPairedPrinters()
+        _uiState.update {
+            it.copy(
+                showWebBtPickerDialog = true,
+                webBtConnectingAddress = null,
+                webBtConnectionError = null
+            )
+        }
+    }
+
+    fun connectWebBluetoothPrinter(printer: PairedPrinter) {
+        _uiState.update {
+            it.copy(
+                webBtConnectingAddress = printer.address,
+                webBtConnectionError = null
+            )
+        }
+        stopBluetoothScan()
+        viewModelScope.launch {
+            val testResult = printerManager.testConnection(printer.address)
+            testResult.fold(
+                onSuccess = {
+                    finishWebBluetoothSelection(printer)
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            webBtConnectingAddress = printer.address,
+                            webBtConnectionError = err.message ?: "Gagal tersambung ke ${printer.name}"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun useWebBluetoothPrinterWithoutTest(printer: PairedPrinter) {
+        stopBluetoothScan()
+        finishWebBluetoothSelection(printer)
+    }
+
+    private fun finishWebBluetoothSelection(printer: PairedPrinter) {
+        selectPrinter(printer)
+        val reqId = pendingWebBtRequestId
+        pendingWebBtRequestId = null
+        _uiState.update {
+            it.copy(
+                showWebBtPickerDialog = false,
+                webBtConnectingAddress = null,
+                webBtConnectionError = null
+            )
+        }
+        if (reqId != null) {
+            _webBtCallbackEvents.tryEmit(
+                WebBluetoothCallbackEvent.Resolve(reqId, getSelectedPrinterBridgeJson())
+            )
+        }
+        emitMessage("Terhubung ke ${printer.name}")
+    }
+
+    fun dismissWebBluetoothPicker() {
+        stopBluetoothScan()
+        val reqId = pendingWebBtRequestId
+        pendingWebBtRequestId = null
+        _uiState.update {
+            it.copy(
+                showWebBtPickerDialog = false,
+                webBtConnectingAddress = null,
+                webBtConnectionError = null
+            )
+        }
+        if (reqId != null) {
+            _webBtCallbackEvents.tryEmit(
+                WebBluetoothCallbackEvent.Reject(reqId, "Batal memilih printer Bluetooth.")
+            )
+        }
+    }
+
     fun handleWebBluetoothRequest(): Boolean {
         refreshPairedPrinters()
         val hasBt = !_uiState.value.selectedPrinterAddress.isNullOrBlank()
@@ -1168,11 +1540,12 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         }
         _uiState.update {
             it.copy(
-                printerMode = PrinterConnectionMode.BLUETOOTH,
-                showPrinterSheet = true
+                showWebBtPickerDialog = true,
+                webBtConnectingAddress = null,
+                webBtConnectionError = null
             )
         }
-        _snackbarMessages.tryEmit(appContext.getString(R.string.printer_pick_bt_first))
+        emitMessage(appContext.getString(R.string.printer_pick_bt_first))
         return false
     }
 
@@ -1189,7 +1562,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 showPrinterSheet = true
             )
         }
-        _snackbarMessages.tryEmit(appContext.getString(R.string.printer_pick_usb_first))
+        emitMessage(appContext.getString(R.string.printer_pick_usb_first))
         return false
     }
 
@@ -1197,6 +1570,29 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
      * Buffers rapid chunked ESC/POS writes coming from the web app's Web Bluetooth /
      * WebUSB API polyfill so the entire receipt goes out in a single connection.
      */
+    fun selectPrintDarkness(darkness: PrintDarkness) {
+        prefs.edit().putString(KasirConfig.KEY_PRINT_DARKNESS, darkness.name).apply()
+        _uiState.update { it.copy(printDarkness = darkness) }
+    }
+
+    fun selectPrintFeedLines(lines: Int) {
+        val safe = lines.coerceIn(1, 8)
+        prefs.edit().putInt(KasirConfig.KEY_PRINT_FEED_LINES, safe).apply()
+        _uiState.update { it.copy(printFeedLines = safe) }
+    }
+
+    fun saveOutletName(rawName: String) {
+        val clean = rawName.trim().take(40)
+        prefs.edit().putString(KasirConfig.KEY_OUTLET_NAME, clean).apply()
+        _uiState.update { it.copy(outletName = clean) }
+        val msg = if (clean.isNotEmpty()) {
+            appContext.getString(R.string.printer_outlet_saved_toast, clean)
+        } else {
+            appContext.getString(R.string.printer_outlet_cleared_toast)
+        }
+        emitMessage(msg)
+    }
+
     fun enqueueRawEscPosBytes(chunk: ByteArray) {
         synchronized(rawEscPosLock) {
             rawEscPosBuffer.write(chunk)
@@ -1210,78 +1606,253 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 out
             }
             if (payload.isNotEmpty()) {
-                sendThermalBytes(payload)
+                sendThermalBytes(
+                    bytes = payload,
+                    jobLabel = appContext.getString(R.string.printer_label_raw)
+                )
             }
         }
     }
 
     fun printTestReceipt() {
         if (!hasActivePrinter()) {
-            _snackbarMessages.tryEmit(appContext.getString(R.string.printer_not_selected))
+            emitMessage(appContext.getString(R.string.printer_not_selected))
             return
         }
-        val bytes = EscPosFormatter.buildTestReceipt(_uiState.value.paperWidth)
-        sendThermalBytes(bytes)
+        val state = _uiState.value
+        val bytes = EscPosFormatter.buildTestReceipt(
+            paperWidth = state.paperWidth,
+            outletName = state.outletName,
+            darkness = state.printDarkness,
+            feedLines = state.printFeedLines
+        )
+        sendThermalBytes(
+            bytes = bytes,
+            jobLabel = appContext.getString(R.string.printer_label_test)
+        )
     }
 
-    fun printThermalBytes(bytes: ByteArray) {
+    fun printThermalBytes(bytes: ByteArray, label: String? = null) {
         if (!hasActivePrinter()) {
-            _snackbarMessages.tryEmit(appContext.getString(R.string.printer_not_selected))
+            emitMessage(appContext.getString(R.string.printer_not_selected))
             openPrinterSheet()
             return
         }
-        sendThermalBytes(bytes)
+        sendThermalBytes(
+            bytes = bytes,
+            jobLabel = label ?: appContext.getString(R.string.printer_label_web_receipt)
+        )
     }
 
-    fun printThermalText(rawText: String) {
+    fun printThermalText(rawText: String, label: String? = null) {
         if (!hasActivePrinter()) {
-            _snackbarMessages.tryEmit(appContext.getString(R.string.printer_not_selected))
+            emitMessage(appContext.getString(R.string.printer_not_selected))
             openPrinterSheet()
             return
         }
         if (rawText.isBlank()) {
-            _snackbarMessages.tryEmit(appContext.getString(R.string.toast_no_page_text))
+            emitMessage(appContext.getString(R.string.toast_no_page_text))
             return
         }
-        val bytes = EscPosFormatter.buildTextReceipt(rawText, _uiState.value.paperWidth)
-        sendThermalBytes(bytes)
+        val state = _uiState.value
+        val bytes = EscPosFormatter.buildTextReceipt(
+            rawText = rawText,
+            paperWidth = state.paperWidth,
+            darkness = state.printDarkness,
+            feedLines = state.printFeedLines
+        )
+        sendThermalBytes(
+            bytes = bytes,
+            jobLabel = label ?: appContext.getString(R.string.printer_label_text)
+        )
     }
 
-    private fun sendThermalBytes(bytes: ByteArray) {
-        if (_uiState.value.isPrinting) return
-        val state = _uiState.value
-        viewModelScope.launch {
-            _uiState.update { it.copy(isPrinting = true) }
-            val result = when (state.printerMode) {
-                PrinterConnectionMode.USB -> {
-                    val dev = state.selectedUsbDeviceName
-                    if (dev.isNullOrBlank()) {
-                        Result.failure(IllegalStateException("Pilih printer USB terlebih dahulu"))
-                    } else {
-                        usbPrinterManager.sendBytes(dev, bytes)
-                    }
-                }
-                PrinterConnectionMode.BLUETOOTH -> {
-                    val addr = state.selectedPrinterAddress
-                    if (addr.isNullOrBlank()) {
-                        Result.failure(IllegalStateException("Pilih printer Bluetooth terlebih dahulu"))
-                    } else {
-                        printerManager.sendBytes(addr, bytes)
-                    }
-                }
+    fun reprintLastReceipt() {
+        val bytes = lastPrintedBytes
+        if (bytes == null || bytes.isEmpty()) {
+            emitMessage(appContext.getString(R.string.printer_reprint_empty))
+            return
+        }
+        if (!hasActivePrinter()) {
+            emitMessage(appContext.getString(R.string.printer_not_selected))
+            openPrinterSheet()
+            return
+        }
+        val label = _uiState.value.lastPrintedLabel.ifBlank {
+            appContext.getString(R.string.printer_label_web_receipt)
+        }
+        sendThermalBytes(bytes = bytes, jobLabel = label)
+    }
+
+    private fun rememberLastReceipt(bytes: ByteArray, jobLabel: String) {
+        if (bytes.size <= MAX_CACHED_RECEIPT_BYTES) {
+            lastPrintedBytes = bytes.copyOf()
+            val timeText = currentClockText()
+            _uiState.update {
+                it.copy(
+                    hasLastPrintedReceipt = true,
+                    lastPrintedLabel = jobLabel,
+                    lastPrintedTime = timeText
+                )
             }
-            _uiState.update { it.copy(isPrinting = false) }
-            result.fold(
-                onSuccess = {
-                    _snackbarMessages.tryEmit(appContext.getString(R.string.printer_print_success))
-                },
-                onFailure = { err ->
-                    val msg = err.message ?: "Koneksi terputus"
-                    _snackbarMessages.tryEmit(
-                        appContext.getString(R.string.printer_print_failed, msg)
+        }
+    }
+
+    private fun sendThermalBytes(bytes: ByteArray, jobLabel: String) {
+        rememberLastReceipt(bytes, jobLabel)
+        synchronized(printQueueLock) {
+            pendingPrintQueue.addLast(bytes to jobLabel)
+            if (printWorkerJob?.isActive == true) {
+                return
+            }
+            printWorkerJob = viewModelScope.launch {
+                _uiState.update { it.copy(isPrinting = true) }
+                while (true) {
+                    val nextJob = synchronized(printQueueLock) {
+                        if (pendingPrintQueue.isEmpty()) null else pendingPrintQueue.removeFirst()
+                    } ?: break
+                    val (payload, label) = nextJob
+                    val state = _uiState.value
+                    val result = when (state.printerMode) {
+                        PrinterConnectionMode.USB -> {
+                            val dev = state.selectedUsbDeviceName
+                            if (dev.isNullOrBlank()) {
+                                Result.failure(IllegalStateException("Pilih printer USB terlebih dahulu"))
+                            } else {
+                                usbPrinterManager.sendBytes(dev, payload)
+                            }
+                        }
+                        PrinterConnectionMode.BLUETOOTH -> {
+                            val addr = state.selectedPrinterAddress
+                            if (addr.isNullOrBlank()) {
+                                Result.failure(IllegalStateException("Pilih printer Bluetooth terlebih dahulu"))
+                            } else {
+                                printerManager.sendBytes(addr, payload)
+                            }
+                        }
+                    }
+                    result.fold(
+                        onSuccess = {
+                            lastPrintErrorMsg = ""
+                            lastPrintErrorAtMs = 0L
+                            emitMessage(appContext.getString(R.string.printer_print_success))
+                        },
+                        onFailure = { err ->
+                            val msg = BluetoothErrorFormatter.toFriendlyMessage(err.message)
+                            val now = System.currentTimeMillis()
+                            val isDuplicate = msg == lastPrintErrorMsg && (now - lastPrintErrorAtMs) < PRINT_ERROR_COOLDOWN_MS
+                            if (!isDuplicate) {
+                                lastPrintErrorMsg = msg
+                                lastPrintErrorAtMs = now
+                                _snackbarEvents.tryEmit(
+                                    SnackbarEvent(
+                                        message = appContext.getString(R.string.printer_print_failed, msg),
+                                        actionLabel = appContext.getString(R.string.printer_retry_action),
+                                        onAction = { sendThermalBytes(payload, label) }
+                                    )
+                                )
+                            }
+                        }
                     )
                 }
+                _uiState.update { it.copy(isPrinting = false) }
+            }
+        }
+    }
+
+    // Local offline transactions (Room SQLite)
+    fun openLocalTransactionsSheet() {
+        _uiState.update { it.copy(showLocalTxSheet = true) }
+    }
+
+    fun dismissLocalTransactionsSheet() {
+        _uiState.update { it.copy(showLocalTxSheet = false) }
+    }
+
+    fun saveLocalTransaction(
+        orderType: OrderType,
+        paymentMethod: PaymentMethod,
+        items: List<TransactionLineItem>,
+        totalAmount: Long,
+        paidAmount: Long,
+        note: String,
+        printAfterSave: Boolean
+    ) {
+        val state = _uiState.value
+        val today = todayIsoDate()
+        val nowTime = currentClockText()
+        viewModelScope.launch {
+            val saved = localTxRepo.recordTransaction(
+                dateIso = today,
+                timeLabel = nowTime,
+                shiftLabel = state.shiftLabel,
+                cashierName = state.activeCashierName,
+                outletName = state.outletName,
+                orderType = orderType,
+                paymentMethod = paymentMethod,
+                items = items,
+                totalAmount = totalAmount,
+                paidAmount = paidAmount,
+                note = note,
+                createdOffline = !state.isOnline
             )
+            emitMessage(appContext.getString(R.string.local_tx_saved_toast, saved.orderCode))
+            if (printAfterSave && hasActivePrinter()) {
+                printLocalTransactionReceipt(saved)
+            }
+        }
+    }
+
+    fun printLocalTransactionReceipt(tx: LocalTransactionEntity) {
+        if (!hasActivePrinter()) {
+            emitMessage(appContext.getString(R.string.printer_not_selected))
+            return
+        }
+        val state = _uiState.value
+        val text = OfflineReceiptFormatter.formatReceiptText(tx)
+        val bytes = EscPosFormatter.buildTextReceipt(
+            rawText = text,
+            paperWidth = state.paperWidth,
+            darkness = state.printDarkness,
+            feedLines = state.printFeedLines
+        )
+        sendThermalBytes(bytes, tx.orderCode)
+    }
+
+    fun toggleLocalTransactionSync(id: Long, currentlySynced: Boolean) {
+        viewModelScope.launch {
+            localTxRepo.toggleSyncStatus(id, currentlySynced)
+        }
+    }
+
+    fun markAllLocalTransactionsSynced() {
+        viewModelScope.launch {
+            val count = localTxRepo.markAllPendingSynced()
+            if (count > 0) {
+                emitMessage(appContext.getString(R.string.local_tx_all_synced_toast, count))
+            }
+        }
+    }
+
+    fun clearSyncedLocalTransactions() {
+        viewModelScope.launch {
+            val count = localTxRepo.clearSyncedTransactions()
+            if (count > 0) {
+                emitMessage(appContext.getString(R.string.local_tx_cleared_synced_toast, count))
+            }
+        }
+    }
+
+    fun deleteLocalTransaction(id: Long) {
+        viewModelScope.launch {
+            localTxRepo.deleteTransaction(id)
+            emitMessage(appContext.getString(R.string.local_tx_deleted_toast))
+        }
+    }
+
+    fun deleteLocalMenuItem(id: Long) {
+        viewModelScope.launch {
+            localTxRepo.deleteMenuItem(id)
         }
     }
 
@@ -1291,7 +1862,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         if (pinManager.hasPin()) {
             prefs.edit().putBoolean(KasirConfig.KEY_KIOSK_LOCKED, true).apply()
             _uiState.update { it.copy(isKioskLocked = true) }
-            _snackbarMessages.tryEmit(appContext.getString(R.string.kiosk_locked_toast))
+            emitMessage(appContext.getString(R.string.kiosk_locked_toast))
         } else {
             pendingEnterKioskAfterPinSetup = true
             _uiState.update { it.copy(showSetPinDialog = true) }
@@ -1322,7 +1893,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 isKioskLocked = if (lockNow) true else it.isKioskLocked
             )
         }
-        _snackbarMessages.tryEmit(
+        emitMessage(
             appContext.getString(
                 if (lockNow) R.string.kiosk_locked_toast else R.string.kiosk_pin_saved
             )
@@ -1332,7 +1903,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     fun clearKioskPin() {
         pinManager.clearPin()
         _uiState.update { it.copy(hasKioskPin = false, isKioskLocked = false) }
-        _snackbarMessages.tryEmit(appContext.getString(R.string.kiosk_pin_cleared))
+        emitMessage(appContext.getString(R.string.kiosk_pin_cleared))
     }
 
     fun requestUnlockKiosk() {
@@ -1348,13 +1919,38 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         if (ok) {
             prefs.edit().putBoolean(KasirConfig.KEY_KIOSK_LOCKED, false).apply()
             _uiState.update { it.copy(isKioskLocked = false, showUnlockKioskDialog = false) }
-            _snackbarMessages.tryEmit(appContext.getString(R.string.kiosk_unlocked_toast))
+            emitMessage(appContext.getString(R.string.kiosk_unlocked_toast))
+        }
+        return ok
+    }
+
+    fun runWithPinIfConfigured(actionLabel: String, action: () -> Unit) {
+        if (pinManager.hasPin()) {
+            pendingProtectedAction = ProtectedPinAction(label = actionLabel, onVerified = action)
+            _uiState.update { it.copy(pendingProtectedActionLabel = actionLabel) }
+        } else {
+            action()
+        }
+    }
+
+    fun dismissProtectedPinDialog() {
+        pendingProtectedAction = null
+        _uiState.update { it.copy(pendingProtectedActionLabel = null) }
+    }
+
+    fun verifyProtectedPinAction(pin: String): Boolean {
+        val ok = pinManager.verifyPin(pin)
+        if (ok) {
+            val action = pendingProtectedAction?.onVerified
+            pendingProtectedAction = null
+            _uiState.update { it.copy(pendingProtectedActionLabel = null) }
+            action?.invoke()
         }
         return ok
     }
 
     fun notifyKioskLockedBackPressed() {
-        _snackbarMessages.tryEmit(appContext.getString(R.string.kiosk_locked_toast))
+        emitMessage(appContext.getString(R.string.kiosk_locked_toast))
     }
 
     // JS Dialogs
@@ -1376,9 +1972,18 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    override fun onCleared() {
+        releaseBluetoothScanner()
+        printerManager.closeActiveSocket()
+        super.onCleared()
+    }
+
     private companion object {
         const val MAX_AUTO_RECOVERIES = 2
         const val RECONNECTED_BANNER_DURATION_MS = 3_000L
         const val CLOCK_REFRESH_INTERVAL_MS = 20_000L
+        const val BLUETOOTH_SCAN_TIMEOUT_MS = 14_000L
+        const val MAX_CACHED_RECEIPT_BYTES = 512 * 1024
+        const val PRINT_ERROR_COOLDOWN_MS = 4_000L
     }
 }

@@ -31,8 +31,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,12 +63,14 @@ import com.example.kasir.components.ExitFullscreenPill
 import com.example.kasir.components.ExitKioskPill
 import com.example.kasir.components.FullscreenCalculatorFab
 import com.example.kasir.components.InstallGuideSheet
+import com.example.kasir.components.KasirBluetoothPickerDialog
 import com.example.kasir.components.KasirConfirmDialog
 import com.example.kasir.components.KasirErrorOverlay
 import com.example.kasir.components.KasirJsDialog
 import com.example.kasir.components.KasirLoadingOverlay
 import com.example.kasir.components.KasirToolboxSheet
 import com.example.kasir.components.KasirTopBar
+import com.example.kasir.components.LocalTransactionsSheet
 import com.example.kasir.components.LowBatteryAlertBanner
 import com.example.kasir.components.NetworkStatusBanner
 import com.example.kasir.components.PettyCashSheet
@@ -81,6 +85,7 @@ import com.example.kasir.components.ShiftScheduleDialog
 import com.example.kasir.components.TextZoomDialog
 import com.example.kasir.components.UnlockKioskDialog
 import com.example.kasir.components.WeeklyRecapSheet
+import com.example.kasir.local.TransactionSyncStatus
 
 @Composable
 fun KasirScreen(
@@ -107,6 +112,24 @@ fun KasirScreen(
         webViewRef?.settings?.textZoom = uiState.textZoom.coerceIn(85, 125)
     }
 
+    // Switch WebView cache mode dynamically so cached POS pages remain accessible offline
+    LaunchedEffect(uiState.isOnline, webViewRef) {
+        KasirWebViewHelper.applyNetworkCacheMode(webViewRef, uiState.isOnline)
+    }
+
+    // Deliver async Bluetooth printer picker results back to web "Pengaturan Printer Kasir"
+    LaunchedEffect(Unit) {
+        viewModel.webBtCallbackEvents.collect { event ->
+            val wv = webViewRef ?: return@collect
+            when (event) {
+                is WebBluetoothCallbackEvent.Resolve ->
+                    KasirWebViewHelper.resolveBluetoothRequest(wv, event.requestId, event.printerJson)
+                is WebBluetoothCallbackEvent.Reject ->
+                    KasirWebViewHelper.rejectBluetoothRequest(wv, event.requestId, event.reason)
+            }
+        }
+    }
+
     // Keep screen awake during busy cashier shifts when enabled
     LaunchedEffect(uiState.keepScreenOn, activity) {
         val window = activity?.window ?: return@LaunchedEffect
@@ -130,10 +153,21 @@ fun KasirScreen(
         }
     }
 
-    // Snackbar feedback stream
+    // Snackbar feedback stream with optional retry action
     LaunchedEffect(Unit) {
-        viewModel.snackbarMessages.collect { message ->
-            snackbarHostState.showSnackbar(message)
+        viewModel.snackbarEvents.collect { event ->
+            val result = snackbarHostState.showSnackbar(
+                message = event.message,
+                actionLabel = event.actionLabel,
+                duration = if (event.actionLabel != null) {
+                    SnackbarDuration.Long
+                } else {
+                    SnackbarDuration.Short
+                }
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                event.onAction?.invoke()
+            }
         }
     }
 
@@ -157,6 +191,16 @@ fun KasirScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) {
         viewModel.refreshPairedPrinters()
+    }
+
+    // Bluetooth nearby scan permission launcher (BLUETOOTH_SCAN + BLUETOOTH_CONNECT on API 31+, ACCESS_FINE_LOCATION on API <= 30)
+    val bluetoothScanPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        viewModel.refreshPairedPrinters()
+        if (results.values.all { it }) {
+            viewModel.startBluetoothScan()
+        }
     }
 
     // File chooser launcher for uploading menu photos / QRIS assets in the web app
@@ -242,10 +286,18 @@ fun KasirScreen(
                 )
             }
 
-            // Live offline / auto-reconnected status banner
+            val pendingLocalTxCount = remember(uiState.localTransactions) {
+                uiState.localTransactions.count {
+                    it.syncStatus == TransactionSyncStatus.PENDING_SYNC.name
+                }
+            }
+
+            // Live offline / auto-reconnected / pending local sync banner
             NetworkStatusBanner(
                 isOnline = uiState.isOnline,
                 showReconnectedBanner = uiState.showReconnectedBanner,
+                pendingSyncCount = pendingLocalTxCount,
+                onOpenLocalTransactions = { viewModel.openLocalTransactionsSheet() },
                 modifier = if (hideTopBar) Modifier.statusBarsPadding() else Modifier
             )
 
@@ -289,6 +341,7 @@ fun KasirScreen(
                                 initialUrl = uiState.currentUrl,
                                 useSoftwareLayer = uiState.useSoftwareLayer,
                                 textZoom = uiState.textZoom,
+                                isOnline = uiState.isOnline,
                                 onPageStarted = viewModel::onPageStarted,
                                 onProgressChanged = viewModel::onProgressChanged,
                                 onPageFinished = viewModel::onPageFinished,
@@ -317,14 +370,19 @@ fun KasirScreen(
                                     }
                                 },
                                 onPrintRequested = { wv ->
-                                    val activePaperWidth = viewModel.uiState.value.paperWidth
+                                    val liveState = viewModel.uiState.value
+                                    val activePaperWidth = liveState.paperWidth
+                                    val activeDarkness = liveState.printDarkness
+                                    val activeFeedLines = liveState.printFeedLines
                                     if (viewModel.hasActivePrinter()) {
                                         KasirWebViewHelper.extractPrintableHtml(wv) { html ->
                                             if (html.isNotBlank()) {
                                                 KasirWebViewHelper.renderReceiptHtmlToEscPos(
                                                     context = ctx,
                                                     rawHtml = html,
-                                                    paperWidth = activePaperWidth
+                                                    paperWidth = activePaperWidth,
+                                                    darkness = activeDarkness,
+                                                    feedLines = activeFeedLines
                                                 ) { res ->
                                                     res.fold(
                                                         onSuccess = { bytes -> viewModel.printThermalBytes(bytes) },
@@ -342,12 +400,17 @@ fun KasirScreen(
                                     }
                                 },
                                 onPrintHtmlRequested = { html ->
-                                    val activePaperWidth = viewModel.uiState.value.paperWidth
+                                    val liveState = viewModel.uiState.value
+                                    val activePaperWidth = liveState.paperWidth
+                                    val activeDarkness = liveState.printDarkness
+                                    val activeFeedLines = liveState.printFeedLines
                                     if (viewModel.hasActivePrinter()) {
                                         KasirWebViewHelper.renderReceiptHtmlToEscPos(
                                             context = ctx,
                                             rawHtml = html,
-                                            paperWidth = activePaperWidth
+                                            paperWidth = activePaperWidth,
+                                            darkness = activeDarkness,
+                                            feedLines = activeFeedLines
                                         ) { res ->
                                             res.fold(
                                                 onSuccess = { bytes -> viewModel.printThermalBytes(bytes) },
@@ -368,6 +431,12 @@ fun KasirScreen(
                                 },
                                 onRequestBluetoothPrinter = {
                                     viewModel.handleWebBluetoothRequest()
+                                },
+                                onRequestBluetoothPrinterAsync = { reqId ->
+                                    viewModel.handleWebBluetoothRequestAsync(reqId)
+                                },
+                                onIsBluetoothAvailable = {
+                                    viewModel.isBluetoothAvailable()
                                 },
                                 onRequestUsbPrinter = {
                                     viewModel.handleWebUsbRequest()
@@ -417,6 +486,9 @@ fun KasirScreen(
                     } else {
                         viewModel.onRetryWithFreshWebView()
                     }
+                },
+                onOpenOfflinePos = {
+                    viewModel.openLocalTransactionsSheet()
                 },
                 onOpenBrowser = {
                     KasirWebViewHelper.openExternalUrl(context, KasirConfig.KASIR_URL)
@@ -491,6 +563,7 @@ fun KasirScreen(
             CashDrawerSheet(
                 shiftLabel = uiState.shiftLabel,
                 activeCashierName = uiState.activeCashierName,
+                outletName = uiState.outletName,
                 pettyCashTodayTotal = pettyTodayTotal,
                 defaultModalAmount = uiState.defaultModalAmount,
                 hasSelectedPrinter = hasActivePrinter,
@@ -509,11 +582,24 @@ fun KasirScreen(
                 onPrintSummary = { summary ->
                     viewModel.printThermalText(summary)
                 },
-                onSaveHistory = { total, modal, net, summary, expected, variance ->
-                    viewModel.saveDrawerHistory(total, modal, net, summary, expected, variance)
+                onSaveHistory = { total, modal, net, summary, expected, variance, qris, transfer ->
+                    viewModel.saveDrawerHistory(
+                        totalCash = total,
+                        modalAmount = modal,
+                        netCash = net,
+                        summaryText = summary,
+                        expectedCash = expected,
+                        variance = variance,
+                        qrisTotal = qris,
+                        transferTotal = transfer
+                    )
                 },
                 onDeleteHistory = { entryId ->
-                    viewModel.deleteDrawerHistory(entryId)
+                    viewModel.runWithPinIfConfigured(
+                        context.getString(R.string.pin_action_delete_drawer)
+                    ) {
+                        viewModel.deleteDrawerHistory(entryId)
+                    }
                 },
                 onDismiss = { viewModel.dismissCashDrawerSheet() }
             )
@@ -529,9 +615,27 @@ fun KasirScreen(
                 closeCompleted = uiState.closeChecksCompleted,
                 onToggleItem = { isOpening, id -> viewModel.toggleChecklistItem(isOpening, id) },
                 onAddItem = { isOpening, title -> viewModel.addChecklistItem(isOpening, title) },
-                onDeleteItem = { isOpening, id -> viewModel.deleteChecklistItem(isOpening, id) },
-                onRestoreDefaults = { isOpening -> viewModel.restoreDefaultChecklistItems(isOpening) },
-                onResetTab = { isOpening -> viewModel.resetChecklistTab(isOpening) },
+                onDeleteItem = { isOpening, id ->
+                    viewModel.runWithPinIfConfigured(
+                        context.getString(R.string.pin_action_delete_checklist)
+                    ) {
+                        viewModel.deleteChecklistItem(isOpening, id)
+                    }
+                },
+                onRestoreDefaults = { isOpening ->
+                    viewModel.runWithPinIfConfigured(
+                        context.getString(R.string.pin_action_restore_checklist)
+                    ) {
+                        viewModel.restoreDefaultChecklistItems(isOpening)
+                    }
+                },
+                onResetTab = { isOpening ->
+                    viewModel.runWithPinIfConfigured(
+                        context.getString(R.string.pin_action_reset_checklist)
+                    ) {
+                        viewModel.resetChecklistTab(isOpening)
+                    }
+                },
                 onDismiss = { viewModel.dismissChecklistSheet() }
             )
         }
@@ -542,6 +646,14 @@ fun KasirScreen(
             val closeIds = uiState.closeItems.map { it.id }.toSet()
             val pettyTodayCount = remember(uiState.pettyCashHistory, uiState.checklistDate) {
                 uiState.pettyCashHistory.count { it.dateIso == uiState.checklistDate }
+            }
+            val localTxTodayCount = remember(uiState.localTransactions, uiState.checklistDate) {
+                uiState.localTransactions.count { it.dateIso == uiState.checklistDate }
+            }
+            val localTxPendingCount = remember(uiState.localTransactions) {
+                uiState.localTransactions.count {
+                    it.syncStatus == TransactionSyncStatus.PENDING_SYNC.name
+                }
             }
             KasirToolboxSheet(
                 shiftLabel = uiState.shiftLabel,
@@ -556,6 +668,13 @@ fun KasirScreen(
                 openTotal = uiState.openItems.size,
                 closeDone = uiState.closeChecksCompleted.count { it in closeIds },
                 closeTotal = uiState.closeItems.size,
+                hasLastPrintedReceipt = uiState.hasLastPrintedReceipt,
+                lastPrintedLabel = uiState.lastPrintedLabel,
+                lastPrintedTime = uiState.lastPrintedTime,
+                localTxTodayCount = localTxTodayCount,
+                localTxPendingCount = localTxPendingCount,
+                onOpenLocalTransactions = { viewModel.openLocalTransactionsSheet() },
+                onReprintLastReceipt = { viewModel.reprintLastReceipt() },
                 onOpenCalculator = { viewModel.openCalculatorSheet() },
                 onOpenCashDrawer = { viewModel.openCashDrawerSheet() },
                 onOpenPettyCash = { viewModel.openPettyCashSheet() },
@@ -589,7 +708,13 @@ fun KasirScreen(
                 todayDateIso = uiState.checklistDate,
                 entries = uiState.pettyCashHistory,
                 onAddEntry = { note, amount -> viewModel.addPettyCashEntry(note, amount) },
-                onDeleteEntry = { id -> viewModel.deletePettyCashEntry(id) },
+                onDeleteEntry = { id ->
+                    viewModel.runWithPinIfConfigured(
+                        context.getString(R.string.pin_action_delete_petty)
+                    ) {
+                        viewModel.deletePettyCashEntry(id)
+                    }
+                },
                 onDismiss = { viewModel.dismissPettyCashSheet() }
             )
         }
@@ -601,7 +726,13 @@ fun KasirScreen(
                 activeCashier = uiState.activeCashierName,
                 onSelectCashier = { name -> viewModel.selectActiveCashier(name) },
                 onAddCashier = { name -> viewModel.addCashierName(name) },
-                onDeleteCashier = { name -> viewModel.deleteCashierName(name) },
+                onDeleteCashier = { name ->
+                    viewModel.runWithPinIfConfigured(
+                        context.getString(R.string.pin_action_delete_cashier)
+                    ) {
+                        viewModel.deleteCashierName(name)
+                    }
+                },
                 onDismiss = { viewModel.dismissCashierDialog() }
             )
         }
@@ -615,7 +746,8 @@ fun KasirScreen(
                 uiState.savedCashiers,
                 uiState.activeCashierName,
                 uiState.textZoom,
-                uiState.defaultModalAmount
+                uiState.defaultModalAmount,
+                uiState.outletName
             ) {
                 viewModel.exportSettingsBackupJson()
             }
@@ -626,7 +758,13 @@ fun KasirScreen(
                     cm?.setPrimaryClip(ClipData.newPlainText("Cadangan Judes Kasir", json))
                     viewModel.showMessage(context.getString(R.string.backup_copied_toast))
                 },
-                onRestoreBackup = { data -> viewModel.restoreSettingsBackup(data) },
+                onRestoreBackup = { data ->
+                    viewModel.runWithPinIfConfigured(
+                        context.getString(R.string.pin_action_restore_backup)
+                    ) {
+                        viewModel.restoreSettingsBackup(data)
+                    }
+                },
                 onInvalidBackup = {
                     viewModel.showMessage(context.getString(R.string.backup_invalid_toast))
                 },
@@ -643,8 +781,20 @@ fun KasirScreen(
                 activeCashierName = uiState.activeCashierName,
                 historyEntries = uiState.shiftNotesHistory,
                 onSaveNote = { text -> viewModel.saveShiftNote(text) },
-                onClearNote = { viewModel.clearShiftNote() },
-                onDeleteHistory = { entryId -> viewModel.deleteShiftNoteHistory(entryId) },
+                onClearNote = {
+                    viewModel.runWithPinIfConfigured(
+                        context.getString(R.string.pin_action_clear_note)
+                    ) {
+                        viewModel.clearShiftNote()
+                    }
+                },
+                onDeleteHistory = { entryId ->
+                    viewModel.runWithPinIfConfigured(
+                        context.getString(R.string.pin_action_delete_note)
+                    ) {
+                        viewModel.deleteShiftNoteHistory(entryId)
+                    }
+                },
                 onCopyText = { text ->
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                     cm?.setPrimaryClip(ClipData.newPlainText("Catatan Shift", text))
@@ -668,6 +818,7 @@ fun KasirScreen(
             val reportText = remember(
                 uiState.shiftLabel,
                 uiState.activeCashierName,
+                uiState.outletName,
                 uiState.openItems,
                 uiState.closeItems,
                 uiState.openChecksCompleted,
@@ -702,7 +853,8 @@ fun KasirScreen(
             val weeklySummary = remember(
                 uiState.drawerHistory,
                 uiState.pettyCashHistory,
-                uiState.activeCashierName
+                uiState.activeCashierName,
+                uiState.outletName
             ) {
                 viewModel.buildWeeklyRecapSummary()
             }
@@ -741,14 +893,18 @@ fun KasirScreen(
                 confirmLabel = stringResource(R.string.confirm_action_button),
                 onConfirm = {
                     viewModel.dismissClearCacheConfirm()
-                    webViewRef?.clearCache(true)
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.toast_cache_cleared),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    viewModel.onRetryStarted()
-                    webViewRef?.reload()
+                    viewModel.runWithPinIfConfigured(
+                        context.getString(R.string.pin_action_clear_cache)
+                    ) {
+                        webViewRef?.clearCache(true)
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.toast_cache_cleared),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        viewModel.onRetryStarted()
+                        webViewRef?.reload()
+                    }
                 },
                 onDismiss = { viewModel.dismissClearCacheConfirm() }
             )
@@ -811,10 +967,21 @@ fun KasirScreen(
                 printerMode = uiState.printerMode,
                 bluetoothStatus = uiState.bluetoothStatus,
                 pairedPrinters = uiState.pairedPrinters,
+                isScanningBluetooth = uiState.isScanningBluetooth,
+                hasScannedBluetooth = uiState.hasScannedBluetooth,
+                discoveredPrinters = uiState.discoveredPrinters,
+                bluetoothScanPermissionRequired = uiState.bluetoothScanPermissionRequired,
+                bondingPrinterAddress = uiState.bondingPrinterAddress,
                 selectedPrinterAddress = uiState.selectedPrinterAddress,
                 usbPrinters = uiState.usbPrinters,
                 selectedUsbDeviceName = uiState.selectedUsbDeviceName,
                 paperWidth = uiState.paperWidth,
+                printDarkness = uiState.printDarkness,
+                printFeedLines = uiState.printFeedLines,
+                outletName = uiState.outletName,
+                hasLastPrintedReceipt = uiState.hasLastPrintedReceipt,
+                lastPrintedLabel = uiState.lastPrintedLabel,
+                lastPrintedTime = uiState.lastPrintedTime,
                 isPrinting = uiState.isPrinting,
                 hasKioskPin = uiState.hasKioskPin,
                 onDismiss = { viewModel.dismissPrinterSheet() },
@@ -826,6 +993,15 @@ fun KasirScreen(
                         viewModel.refreshPairedPrinters()
                     }
                 },
+                onStartBluetoothScan = {
+                    if (viewModel.hasBluetoothScanPermissions()) {
+                        viewModel.startBluetoothScan()
+                    } else {
+                        bluetoothScanPermissionLauncher.launch(viewModel.requiredBluetoothScanPermissions())
+                    }
+                },
+                onStopBluetoothScan = { viewModel.stopBluetoothScan() },
+                onPairAndSelectPrinter = { discovered -> viewModel.pairAndSelectPrinter(discovered) },
                 onOpenBluetoothSettings = {
                     try {
                         context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
@@ -837,6 +1013,10 @@ fun KasirScreen(
                 onSelectPrinter = { printer -> viewModel.selectPrinter(printer) },
                 onSelectUsbPrinter = { usb -> viewModel.selectUsbPrinter(usb) },
                 onSelectPaperWidth = { width -> viewModel.selectPaperWidth(width) },
+                onSelectPrintDarkness = { darkness -> viewModel.selectPrintDarkness(darkness) },
+                onSelectPrintFeedLines = { lines -> viewModel.selectPrintFeedLines(lines) },
+                onSaveOutletName = { name -> viewModel.saveOutletName(name) },
+                onReprintLastReceipt = { viewModel.reprintLastReceipt() },
                 onTestPrint = { viewModel.printTestReceipt() },
                 onPrintPageThermal = {
                     val wv = webViewRef
@@ -846,7 +1026,9 @@ fun KasirScreen(
                                 KasirWebViewHelper.renderReceiptHtmlToEscPos(
                                     context = context,
                                     rawHtml = html,
-                                    paperWidth = uiState.paperWidth
+                                    paperWidth = uiState.paperWidth,
+                                    darkness = uiState.printDarkness,
+                                    feedLines = uiState.printFeedLines
                                 ) { res ->
                                     res.fold(
                                         onSuccess = { bytes -> viewModel.printThermalBytes(bytes) },
@@ -888,6 +1070,114 @@ fun KasirScreen(
             UnlockKioskDialog(
                 onVerifyPin = { pin -> viewModel.verifyAndUnlockKiosk(pin) },
                 onDismiss = { viewModel.dismissUnlockKioskDialog() }
+            )
+        }
+
+        // PIN protection dialog for delete/reset actions when a Kiosk PIN is configured
+        uiState.pendingProtectedActionLabel?.let { actionLabel ->
+            UnlockKioskDialog(
+                titleText = stringResource(R.string.pin_protect_title),
+                descriptionText = stringResource(R.string.pin_protect_desc, actionLabel),
+                submitLabel = stringResource(R.string.pin_protect_action_submit),
+                onVerifyPin = viewModel::verifyProtectedPinAction,
+                onDismiss = viewModel::dismissProtectedPinDialog
+            )
+        }
+
+        // Offline-first Room SQLite local transaction sheet
+        if (uiState.showLocalTxSheet) {
+            LocalTransactionsSheet(
+                todayDateIso = uiState.checklistDate,
+                isOnline = uiState.isOnline,
+                outletName = uiState.outletName,
+                hasSelectedPrinter = hasActivePrinter,
+                transactions = uiState.localTransactions,
+                savedMenuItems = uiState.savedMenuItems,
+                onSaveTransaction = { orderType, paymentMethod, items, totalAmount, paidAmount, note, printAfterSave ->
+                    viewModel.saveLocalTransaction(
+                        orderType = orderType,
+                        paymentMethod = paymentMethod,
+                        items = items,
+                        totalAmount = totalAmount,
+                        paidAmount = paidAmount,
+                        note = note,
+                        printAfterSave = printAfterSave
+                    )
+                },
+                onToggleSyncStatus = { id, currentlySynced ->
+                    viewModel.toggleLocalTransactionSync(id, currentlySynced)
+                },
+                onMarkAllPendingSynced = { viewModel.markAllLocalTransactionsSynced() },
+                onClearSynced = {
+                    viewModel.runWithPinIfConfigured(
+                        context.getString(R.string.pin_action_clear_synced_tx)
+                    ) {
+                        viewModel.clearSyncedLocalTransactions()
+                    }
+                },
+                onDeleteTransaction = { id ->
+                    viewModel.runWithPinIfConfigured(
+                        context.getString(R.string.pin_action_delete_local_tx)
+                    ) {
+                        viewModel.deleteLocalTransaction(id)
+                    }
+                },
+                onDeleteMenuItem = { id -> viewModel.deleteLocalMenuItem(id) },
+                onPrintReceipt = { tx -> viewModel.printLocalTransactionReceipt(tx) },
+                onCopySummary = { report ->
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("Rekap Transaksi Lokal", report))
+                    viewModel.showMessage(context.getString(R.string.local_tx_copied_toast))
+                },
+                onShareSummary = { report ->
+                    KasirShareHelper.shareTextToWhatsApp(context, report)
+                },
+                onInvalidAmount = {
+                    viewModel.showMessage(context.getString(R.string.local_tx_invalid_amount_toast))
+                },
+                onDismiss = { viewModel.dismissLocalTransactionsSheet() }
+            )
+        }
+
+        // Dedicated Bluetooth printer picker strictly for web "Pengaturan Printer Kasir"
+        if (uiState.showWebBtPickerDialog) {
+            KasirBluetoothPickerDialog(
+                bluetoothStatus = uiState.bluetoothStatus,
+                pairedPrinters = uiState.pairedPrinters,
+                selectedPrinterAddress = uiState.selectedPrinterAddress,
+                isScanningBluetooth = uiState.isScanningBluetooth,
+                hasScannedBluetooth = uiState.hasScannedBluetooth,
+                discoveredPrinters = uiState.discoveredPrinters,
+                bluetoothScanPermissionRequired = uiState.bluetoothScanPermissionRequired,
+                bondingPrinterAddress = uiState.bondingPrinterAddress,
+                connectingPrinterAddress = uiState.webBtConnectingAddress,
+                connectionError = uiState.webBtConnectionError,
+                onRequestBluetoothPermission = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                    } else {
+                        viewModel.refreshPairedPrinters()
+                    }
+                },
+                onOpenBluetoothSettings = {
+                    try {
+                        context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                    } catch (_: Exception) {
+                    }
+                },
+                onRefreshPrinters = { viewModel.refreshPairedPrinters() },
+                onStartBluetoothScan = {
+                    if (viewModel.hasBluetoothScanPermissions()) {
+                        viewModel.startBluetoothScan()
+                    } else {
+                        bluetoothScanPermissionLauncher.launch(viewModel.requiredBluetoothScanPermissions())
+                    }
+                },
+                onStopBluetoothScan = { viewModel.stopBluetoothScan() },
+                onPairAndSelectPrinter = { discovered -> viewModel.pairAndSelectPrinter(discovered) },
+                onConnectPrinter = { printer -> viewModel.connectWebBluetoothPrinter(printer) },
+                onUseWithoutTest = { printer -> viewModel.useWebBluetoothPrinterWithoutTest(printer) },
+                onDismiss = { viewModel.dismissWebBluetoothPicker() }
             )
         }
 

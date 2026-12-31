@@ -77,6 +77,7 @@ private val RUPIAH_DENOMINATIONS = listOf(
 fun CashDrawerSheet(
     shiftLabel: String,
     activeCashierName: String,
+    outletName: String = "",
     pettyCashTodayTotal: Long,
     defaultModalAmount: Long,
     hasSelectedPrinter: Boolean,
@@ -91,7 +92,9 @@ fun CashDrawerSheet(
         netCash: Long,
         summary: String,
         expectedCash: Long?,
-        variance: Long?
+        variance: Long?,
+        qrisTotal: Long,
+        transferTotal: Long
     ) -> Unit,
     onDeleteHistory: (entryId: String) -> Unit,
     onDismiss: () -> Unit
@@ -103,6 +106,8 @@ fun CashDrawerSheet(
         mutableStateOf(if (defaultModalAmount > 0L) defaultModalAmount.toString() else "")
     }
     var expectedInput by remember { mutableStateOf("") }
+    var qrisInput by remember { mutableStateOf("") }
+    var transferInput by remember { mutableStateOf("") }
     var showHistoryTab by remember { mutableStateOf(false) }
     var pendingDeleteEntry by remember { mutableStateOf<DrawerHistoryEntry?>(null) }
 
@@ -115,6 +120,9 @@ fun CashDrawerSheet(
         denom * (counts[denom] ?: 0)
     }
     val modalAmount = modalInput.filter { it.isDigit() }.toLongOrNull() ?: 0L
+    val qrisTotal = qrisInput.filter { it.isDigit() }.toLongOrNull() ?: 0L
+    val transferTotal = transferInput.filter { it.isDigit() }.toLongOrNull() ?: 0L
+    val nonCashTotal = qrisTotal + transferTotal
     val expectedCash = expectedInput.filter { it.isDigit() }.takeIf { it.isNotEmpty() }?.toLongOrNull()
     val reconciliation = CashDrawerReconciler.calculate(
         totalCash = totalCash,
@@ -130,6 +138,9 @@ fun CashDrawerSheet(
             .format(Date())
         val sb = StringBuilder()
         sb.appendLine("BAKMIE JUDES - REKAP LACI")
+        if (outletName.isNotBlank()) {
+            sb.appendLine("Outlet: ${outletName.trim()}")
+        }
         sb.appendLine("$shiftLabel | $now")
         if (activeCashierName.isNotBlank()) {
             sb.appendLine("Kasir: ${activeCashierName.trim()}")
@@ -147,6 +158,12 @@ fun CashDrawerSheet(
         if (modalAmount > 0L) {
             sb.appendLine("Kas Modal  : ${formatRp(modalAmount)}")
             sb.appendLine("Setoran    : ${formatRp(netCash)}")
+        }
+        if (qrisTotal > 0L) {
+            sb.appendLine("Total QRIS : ${formatRp(qrisTotal)}")
+        }
+        if (transferTotal > 0L) {
+            sb.appendLine("Transfer   : ${formatRp(transferTotal)}")
         }
         if (pettyCashTodayTotal > 0L) {
             sb.appendLine("Kas Keluar : ${formatRp(pettyCashTodayTotal)}")
@@ -368,6 +385,26 @@ fun CashDrawerSheet(
                                 )
                             }
                         }
+                        if (nonCashTotal > 0L) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.drawer_non_cash_total),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = formatRp(nonCashTotal),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.testTag("drawer_non_cash_value")
+                                )
+                            }
+                        }
                         if (variance != null) {
                             Spacer(modifier = Modifier.height(8.dp))
                             val isShort = reconciliation.isShortage
@@ -470,6 +507,8 @@ fun CashDrawerSheet(
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     counts.clear()
                                     expectedInput = ""
+                                    qrisInput = ""
+                                    transferInput = ""
                                     modalInput = if (defaultModalAmount > 0L) defaultModalAmount.toString() else ""
                                 },
                                 modifier = Modifier
@@ -515,6 +554,8 @@ fun CashDrawerSheet(
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 counts.clear()
                                 expectedInput = ""
+                                qrisInput = ""
+                                transferInput = ""
                                 modalInput = if (defaultModalAmount > 0L) defaultModalAmount.toString() else ""
                             },
                             modifier = Modifier
@@ -530,6 +571,39 @@ fun CashDrawerSheet(
                             Text(stringResource(R.string.drawer_reset))
                         }
                     }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Separate optional QRIS and Transfer inputs
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = qrisInput,
+                        onValueChange = { raw -> qrisInput = raw.filter { it.isDigit() }.take(10) },
+                        label = { Text(stringResource(R.string.drawer_qris_label)) },
+                        placeholder = { Text(stringResource(R.string.drawer_non_cash_hint)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("drawer_qris_input"),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    OutlinedTextField(
+                        value = transferInput,
+                        onValueChange = { raw -> transferInput = raw.filter { it.isDigit() }.take(10) },
+                        label = { Text(stringResource(R.string.drawer_transfer_label)) },
+                        placeholder = { Text(stringResource(R.string.drawer_non_cash_hint)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("drawer_transfer_input"),
+                        shape = RoundedCornerShape(12.dp)
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
@@ -631,7 +705,9 @@ fun CashDrawerSheet(
                                 netCash,
                                 buildSummaryText(),
                                 expectedCash,
-                                variance
+                                variance,
+                                qrisTotal,
+                                transferTotal
                             )
                         },
                         enabled = totalCash > 0L,
@@ -801,6 +877,18 @@ fun CashDrawerSheet(
                                         Spacer(modifier = Modifier.height(4.dp))
                                         Text(
                                             text = "Modal ${formatRp(entry.modalAmount)} · Setoran ${formatRp(entry.netCash)}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (entry.qrisTotal > 0L || entry.transferTotal > 0L) {
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        val parts = buildList {
+                                            if (entry.qrisTotal > 0L) add("QRIS ${formatRp(entry.qrisTotal)}")
+                                            if (entry.transferTotal > 0L) add("Transfer ${formatRp(entry.transferTotal)}")
+                                        }
+                                        Text(
+                                            text = parts.joinToString(" · "),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
