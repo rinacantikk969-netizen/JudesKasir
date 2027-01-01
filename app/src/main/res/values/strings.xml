@@ -511,4 +511,290 @@
     <string name="cd_increase_qty">Tambah jumlah</string>
     <string name="cd_delete_saved_menu">Hapus menu cepat</string>
     <string name="cd_close_sheet">Tutup</string>
+
+    <string name="toolbox_menu_price_short">Harga Menu</string>
+    <string name="toolbox_menu_price_desc">%1$d tersimpan tetap</string>
+    <string name="toolbox_menu_price_desc_empty">Anti reset harian</string>
+    <string name="menu_price_title">Harga Menu Permanen</string>
+    <string name="menu_price_subtitle">Tersimpan di perangkat ini agar tidak reset besok &amp; otomatis sinkron ke web dan kasir offline</string>
+    <string name="menu_price_search_hint">Cari menu…</string>
+    <string name="menu_price_pull_web">Ambil Daftar dari Web</string>
+    <string name="menu_price_pull_web_hint">Buka tab Menu atau halaman Ubah Nama &amp; Harga Menu Bawaan lalu ketuk Ambil Daftar dari Web.</string>
+    <string name="menu_price_pull_empty_toast">Belum ada daftar menu di halaman ini. Buka bagian Ubah Nama &amp; Harga Menu Bawaan lalu coba lagi.</string>
+    <string name="menu_price_pull_found_toast">%1$d menu ditemukan dari halaman web.</string>
+    <string name="menu_price_scraped_title">Menu di Halaman Web (ketuk untuk edit)</string>
+    <string name="menu_price_form_add_title">Tambah / Ubah Harga Menu</string>
+    <string name="menu_price_form_edit_title">Edit Harga Menu</string>
+    <string name="menu_price_orig_name_label">Nama Menu</string>
+    <string name="menu_price_display_name_label">Nama Tampil Baru (opsional)</string>
+    <string name="menu_price_value_label">Harga Baru (Rp)</string>
+    <string name="menu_price_save_btn">Simpan Permanen</string>
+    <string name="menu_price_cancel_edit">Batal Edit</string>
+    <string name="menu_price_saved_section">Daftar Harga Tersimpan (%1$d)</string>
+    <string name="menu_price_empty_saved">Belum ada harga menu khusus tersimpan. Edit langsung dari halaman web atau isi form di atas.</string>
+    <string name="menu_price_orig_compare">Harga awal %1$s</string>
+    <string name="menu_price_saved_toast">Harga permanen disimpan: %1$s (%2$s)</string>
+    <string name="menu_price_deleted_toast">Harga khusus %1$s dihapus</string>
+    <string name="menu_price_cleared_toast">Semua harga khusus dihapus</string>
+    <string name="menu_price_invalid_toast">Isi nama menu dan harga lebih dari Rp0.</string>
+    <string name="menu_price_reset_all">Reset Semua</string>
+    <string name="cd_edit_menu_price">Edit harga menu</string>
+    <string name="cd_delete_menu_price">Hapus harga khusus</string>
+    <string name="pin_action_delete_menu_price">Hapus harga menu permanen</string>
+    <string name="pin_action_clear_menu_prices">Reset semua harga menu</string>
+    <string name="confirm_delete_menu_price_title">Hapus Harga Khusus?</string>
+    <string name="confirm_delete_menu_price_msg">Harga permanen untuk "%1$s" akan dihapus dan kembali mengikuti harga bawaan web.</string>
+    <string name="confirm_clear_menu_prices_title">Reset Semua Harga Menu?</string>
+    <string name="confirm_clear_menu_prices_msg">Semua harga khusus yang tersimpan di perangkat ini akan dihapus.</string>
+
+    <!-- Google Sign-In & AuthScreen -->
+    <string name="auth_title">Judes Kasir Terpadu</string>
+    <string name="auth_subtitle">Satu aplikasi kasir native dengan sinkronisasi cloud otomatis</string>
+    <string name="auth_feat_menu_title">Harga Menu Permanen</string>
+    <string name="auth_feat_menu_desc">Ubah harga &amp; stok kapan saja tanpa pernah reset harian</string>
+    <string name="auth_feat_sync_title">Sinkronisasi Realtime</string>
+    <string name="auth_feat_sync_desc">Pesanan, dapur, kas kecil &amp; laporan tersimpan aman di cloud</string>
+    <string name="auth_feat_print_title">Cetak Thermal Langsung</string>
+    <string name="auth_feat_print_desc">Struk pelanggan &amp; tiket dapur cepat via Bluetooth/USB</string>
+    <string name="auth_google_button">Masuk dengan Google</string>
+    <string name="auth_signing_in">Menghubungkan akun…</string>
+    <string name="auth_checking">Memeriksa sesi…</string>
+    <string name="auth_hint_shared_account">Gunakan akun Google toko yang sama agar semua HP/tablet kasir tersinkron</string>
+
+    <!-- Unified Navigation & Top Bar -->
+    <string name="nav_kasir">Kasir</string>
+    <string name="nav_dapur">Dapur</string>
+    <string name="nav_menu">Menu</string>
+    <string name="nav_laporan">Laporan</string>
+    <string name="status_cloud_synced">Cloud aktif</string>
+    <string name="status_cloud_offline">Mode offline</string>
+    <string name="cd_open_printer">Pengaturan Printer Thermal</string>
+    <string name="cd_open_toolbox">Kotak Alat Kasir</string>
+    <string name="toolbox_sign_out">Keluar Akun Google</string>
+    <string name="toolbox_sign_out_desc">Ganti akun toko</string>
+    <string name="toolbox_legacy_web">Buka Web Lama</string>
+    <string name="toolbox_legacy_web_desc">Cadangan di browser</string>
+    <string name="toolbox_outlet_settings">Pengaturan Outlet</string>
+    <string name="confirm_sign_out_title">Keluar Akun Google?</string>
+    <string name="confirm_sign_out_msg">Semua data pesanan dan menu tetap aman di cloud. Kamu dapat masuk kembali kapan saja.</string>
+    <string name="confirm_sign_out_btn">Keluar</string>
+
+    <!-- Kasir POS Screen -->
+    <string name="pos_search_hint">Cari menu bakmie, ramen, dimsum…</string>
+    <string name="pos_all_categories">Semua</string>
+    <string name="pos_empty_menu">Belum ada menu tersedia. Tambahkan menu di tab Menu.</string>
+    <string name="pos_sold_out">HABIS</string>
+    <string name="pos_cart_title">Keranjang (%1$d)</string>
+    <string name="pos_cart_empty">Ketuk menu di samping untuk menambahkan pesanan.</string>
+    <string name="pos_cart_view_btn">Lihat Pesanan · %1$d item</string>
+    <string name="pos_cart_clear">Kosongkan</string>
+    <string name="pos_table_or_customer_label">No. Meja / Nama Pelanggan</string>
+    <string name="pos_order_note_label">Catatan pesanan (opsional)</string>
+    <string name="pos_item_note_hint">Catatan item (mis. tanpa daun bawang)</string>
+    <string name="pos_paid_label">Uang Diterima (Rp)</string>
+    <string name="pos_exact_cash">Uang Pas</string>
+    <string name="pos_change_label">Kembalian</string>
+    <string name="pos_short_label">Kurang</string>
+    <string name="pos_total_label">Total</string>
+    <string name="pos_save_only_btn">Simpan Pesanan</string>
+    <string name="pos_save_print_btn">Simpan &amp; Cetak</string>
+    <string name="pos_order_saved_toast">Pesanan %1$s berhasil disimpan</string>
+    <string name="pos_saving">Menyimpan…</string>
+
+    <!-- Kitchen Queue Screen -->
+    <string name="kitchen_filter_active">Aktif (%1$d)</string>
+    <string name="kitchen_filter_pending">Antre</string>
+    <string name="kitchen_filter_cooking">Dimasak</string>
+    <string name="kitchen_filter_ready">Siap</string>
+    <string name="kitchen_filter_done">Selesai</string>
+    <string name="kitchen_filter_cancelled">Batal</string>
+    <string name="kitchen_empty">Belum ada pesanan pada filter ini.</string>
+    <string name="kitchen_action_cook">Masak</string>
+    <string name="kitchen_action_ready">Siap Saji</string>
+    <string name="kitchen_action_done">Selesai</string>
+    <string name="kitchen_action_cancel">Batalkan</string>
+    <string name="kitchen_action_ticket">Tiket Dapur</string>
+    <string name="kitchen_action_receipt">Struk</string>
+    <string name="kitchen_cancel_title">Batalkan Pesanan?</string>
+    <string name="kitchen_cancel_msg">Pesanan %1$s akan ditandai Batal dan tidak bisa dikembalikan.</string>
+    <string name="pin_action_cancel_order">Batalkan pesanan dapur</string>
+
+    <!-- Menu Manager Screen -->
+    <string name="menu_mgr_search_hint">Cari nama menu…</string>
+    <string name="menu_mgr_add_btn">Tambah Menu</string>
+    <string name="menu_mgr_seed_btn">Muat Menu Standar</string>
+    <string name="menu_mgr_empty">Belum ada menu tersimpan. Tambah menu baru atau muat menu standar Bakmie Judes.</string>
+    <string name="menu_mgr_edit_btn">Edit</string>
+    <string name="menu_mgr_available">Tersedia</string>
+    <string name="menu_mgr_sold_out">Habis</string>
+    <string name="menu_mgr_hidden_badge">Disembunyikan</string>
+    <string name="menu_mgr_price_label">Harga (Rp)</string>
+    <string name="menu_mgr_save_price">Simpan Harga</string>
+    <string name="menu_mgr_dialog_add_title">Tambah Menu Baru</string>
+    <string name="menu_mgr_dialog_edit_title">Edit Menu Permanen</string>
+    <string name="menu_mgr_name_field">Nama Menu</string>
+    <string name="menu_mgr_category_field">Kategori</string>
+    <string name="menu_mgr_price_field">Harga Jual (Rp)</string>
+    <string name="menu_mgr_available_switch">Tersedia untuk dijual</string>
+    <string name="menu_mgr_hidden_switch">Sembunyikan dari layar Kasir</string>
+    <string name="menu_mgr_delete_btn">Hapus</string>
+    <string name="menu_mgr_saved_toast">Menu "%1$s" disimpan permanen di cloud</string>
+    <string name="menu_mgr_deleted_toast">Menu "%1$s" dihapus</string>
+    <string name="menu_mgr_confirm_delete_title">Hapus Menu Permanen?</string>
+    <string name="menu_mgr_confirm_delete_msg">Menu "%1$s" akan dihapus dari semua perangkat kasir.</string>
+    <string name="pin_action_delete_cloud_menu">Hapus menu permanen</string>
+    <string name="cd_toggle_hide_menu">Tampilkan atau sembunyikan menu</string>
+    <string name="menu_mgr_banner_info">Perubahan harga tersimpan permanen di cloud &amp; tidak reset besok.</string>
+    <string name="menu_mgr_seeded_toast">%1$d menu standar berhasil dimuat</string>
+
+    <!-- Reports Screen -->
+    <string name="report_period_today">Hari Ini</string>
+    <string name="report_period_7days">7 Hari</string>
+    <string name="report_total_sales">Total Omzet</string>
+    <string name="report_order_count">%1$d transaksi</string>
+    <string name="report_cash_label">Tunai</string>
+    <string name="report_qris_label">QRIS</string>
+    <string name="report_transfer_label">Transfer</string>
+    <string name="report_petty_label">Kas Keluar</string>
+    <string name="report_net_label">Bersih (Omzet − Kas Keluar)</string>
+    <string name="report_section_petty">Catat Kas Keluar Cepat</string>
+    <string name="report_section_orders">Riwayat Transaksi</string>
+    <string name="report_section_drawer">Rekap Laci Tersimpan</string>
+    <string name="report_share_wa">Kirim WA</string>
+    <string name="report_print_btn">Cetak Rekap</string>
+    <string name="report_reprint_btn">Cetak Ulang</string>
+    <string name="report_empty_orders">Belum ada transaksi selesai pada periode ini.</string>
+    <string name="report_empty_petty">Belum ada kas keluar tercatat.</string>
+    <string name="report_empty_drawer">Belum ada rekap uang laci tersimpan.</string>
+    <string name="report_open_drawer_btn">Hitung Laci</string>
+    <string name="pin_action_delete_cloud_petty">Hapus catatan kas keluar</string>
+    <string name="pin_action_delete_cloud_order">Hapus riwayat pesanan</string>
+    <string name="report_petty_added_toast">Kas keluar berhasil dicatat ke cloud</string>
+    <string name="report_delete_order_title">Hapus Pesanan?</string>
+    <string name="report_delete_order_msg">Pesanan %1$s akan dihapus permanen dari cloud.</string>
+
+    <!-- Judes Kasir Custom Account Login & Setup -->
+    <string name="kasir_setup_title">Buat Akun Kasir Judes</string>
+    <string name="kasir_setup_subtitle">Atur ID outlet dan password untuk langsung masuk tanpa akun Google</string>
+    <string name="kasir_login_title">Masuk Judes Kasir</string>
+    <string name="kasir_login_subtitle">Masukkan ID &amp; password kasir outlet Anda</string>
+    <string name="kasir_id_label">ID Kasir / Outlet</string>
+    <string name="kasir_password_label">Password</string>
+    <string name="kasir_password_new_label">Password Baru</string>
+    <string name="kasir_password_confirm_label">Konfirmasi Password</string>
+    <string name="kasir_setup_btn">Aktifkan &amp; Masuk</string>
+    <string name="kasir_login_btn">Masuk Kasir</string>
+    <string name="kasir_setup_hint">Password disimpan terenkripsi di perangkat ini dan dapat diubah kapan saja di Kotak Alat.</string>
+    <string name="kasir_login_hint">Semua menu, harga, dan pesanan tersimpan permanen meski aplikasi ditutup.</string>
+    <string name="cd_toggle_password">Tampilkan atau sembunyikan password</string>
+    <string name="status_local_saved">Lokal aman</string>
+    <string name="toolbox_change_kasir_auth">ID &amp; Password Kasir</string>
+    <string name="toolbox_change_kasir_auth_desc">Ubah akses login kasir</string>
+    <string name="toolbox_cloud_sync_title">Sinkronisasi Cloud (Opsional)</string>
+    <string name="toolbox_cloud_sync_off">Mode lokal — ketuk untuk hubungkan Google</string>
+    <string name="toolbox_cloud_sync_on">Terhubung: %1$s</string>
+    <string name="toolbox_cloud_disconnect">Putuskan Cloud</string>
+    <string name="toolbox_kasir_logout">Keluar / Kunci Kasir</string>
+    <string name="toolbox_kasir_logout_desc">Kembali ke layar login ID &amp; password</string>
+    <string name="confirm_kasir_logout_title">Keluar dari Kasir?</string>
+    <string name="confirm_kasir_logout_msg">Semua data menu dan pesanan tetap aman tersimpan. Anda perlu memasukkan ID &amp; password untuk masuk kembali.</string>
+    <string name="change_auth_dialog_title">Ubah ID &amp; Password Kasir</string>
+    <string name="change_auth_current_pw">Password Saat Ini</string>
+    <string name="change_auth_new_id">ID Kasir Baru</string>
+    <string name="change_auth_new_pw">Password Baru (min. 4 karakter)</string>
+    <string name="change_auth_saved_toast">ID &amp; password kasir berhasil diperbarui</string>
+    <string name="cloud_linked_toast">Sinkronisasi cloud aktif (%1$s)</string>
+    <string name="cloud_unlinked_toast">Kembali ke mode lokal perangkat</string>
+
+    <!-- Quick Variants & Spicy Levels -->
+    <string name="variant_qty_label">Jumlah</string>
+    <string name="variant_spicy_label">Level Pedas</string>
+    <string name="variant_fav_notes_label">Catatan Cepat</string>
+    <string name="variant_add_btn">Tambah (%1$d)</string>
+    <string name="cd_open_variant_picker">Pilih level pedas atau catatan</string>
+
+    <!-- Discounts & Open Bill -->
+    <string name="pos_discount_label">Diskon</string>
+    <string name="pos_discount_percent_hint">Persen (1–100)</string>
+    <string name="pos_discount_nominal_hint">Nominal Diskon (Rp)</string>
+    <string name="pos_subtotal_label">Subtotal</string>
+    <string name="pos_open_bill_chip">Bayar Nanti (Open Bill)</string>
+    <string name="pos_save_open_bill_btn">Simpan Bill</string>
+    <string name="pos_save_open_bill_kitchen_btn">Simpan &amp; Dapur</string>
+    <string name="pos_badge_open_bill">BELUM BAYAR</string>
+    <string name="settle_bill_title">Lunasi %1$s</string>
+    <string name="settle_pay_btn">Lunasi</string>
+    <string name="settle_pay_print">Lunasi &amp; Cetak</string>
+
+    <!-- Kitchen Timer, Alerts & Auto Print -->
+    <string name="kitchen_filter_unpaid">Belum Bayar (%1$d)</string>
+    <string name="kitchen_sound_toggle">Suara Baru</string>
+    <string name="kitchen_autoprint_toggle">Auto Tiket</string>
+    <string name="kitchen_new_order_alert">Pesanan baru masuk: %1$s</string>
+
+    <!-- Owner PIN Protection on Menu Manager -->
+    <string name="menu_mgr_pin_active_banner">Mode terkunci PIN Owner — perubahan menu &amp; harga butuh PIN.</string>
+    <string name="menu_mgr_pin_unset_banner">Atur PIN Owner agar kasir tidak bisa ubah harga atau hapus menu tanpa izin.</string>
+    <string name="menu_mgr_set_pin_btn">Atur PIN</string>
+    <string name="pin_action_add_menu">Tambah menu baru</string>
+    <string name="pin_action_edit_menu">Ubah nama atau detail menu</string>
+    <string name="pin_action_update_price">Ubah harga menu</string>
+    <string name="pin_action_toggle_menu">Ubah status stok/tampil menu</string>
+
+    <!-- Enhanced Reports & Analytics -->
+    <string name="report_period_30days">30 Hari</string>
+    <string name="report_period_custom">Tanggal</string>
+    <string name="report_custom_range_btn">Pilih Rentang</string>
+    <string name="report_date_start">Dari Tanggal</string>
+    <string name="report_date_end">Sampai Tanggal</string>
+    <string name="report_unpaid_label">Belum Bayar (Open Bill)</string>
+    <string name="report_export_csv">Ekspor CSV</string>
+    <string name="report_csv_saved_toast">Laporan CSV berhasil disimpan</string>
+    <string name="report_csv_failed_toast">Gagal menyimpan file CSV</string>
+    <string name="report_top_menus_title">Menu Terlaris</string>
+    <string name="report_busy_hours_title">Ringkasan Jam Ramai</string>
+    <string name="report_peak_hour_badge">Paling ramai: %1$s</string>
+    <string name="report_analytics_empty">Belum ada data penjualan pada rentang tanggal ini.</string>
+
+    <!-- Full Local Data Backup to File -->
+    <string name="toolbox_file_export_title">Simpan Backup Data (File)</string>
+    <string name="toolbox_file_export_desc">Ekspor menu, pesanan, kas kecil &amp; laci ke JSON</string>
+    <string name="toolbox_file_import_title">Pulihkan Data dari File</string>
+    <string name="toolbox_file_import_desc">Muat ulang file backup JSON lokal</string>
+    <string name="file_backup_saved_toast">File cadangan data berhasil disimpan</string>
+    <string name="file_backup_failed_toast">Gagal menyimpan file cadangan</string>
+    <string name="pin_action_restore_file_backup">Pulihkan file cadangan data</string>
+    <string name="toolbox_owner_pin_title">PIN Owner (Kunci Menu &amp; Hapus)</string>
+    <string name="toolbox_owner_pin_on">Aktif — ubah atau matikan PIN</string>
+    <string name="toolbox_owner_pin_off">Belum diatur — ketuk untuk mengunci</string>
+
+    <!-- Live Firebase & Internet Connection Status Indicator -->
+    <string name="conn_strip_synced">Firebase terhubung · Omset terkirim</string>
+    <string name="conn_strip_syncing_count">Mengirim omset ke Firebase (%1$d tertunda)…</string>
+    <string name="conn_strip_syncing">Menghubungkan ke server Firebase…</string>
+    <string name="conn_strip_offline">Internet terputus · Omset antre lokal</string>
+    <string name="conn_strip_local">Mode lokal · Belum kirim ke server owner</string>
+    <string name="conn_strip_error">Gagal kirim ke Firebase · Ketuk cek</string>
+    <string name="conn_strip_connect_cta">Hubungkan</string>
+    <string name="conn_strip_check_cta">Detail</string>
+    <string name="conn_dialog_title">Status Koneksi Owner</string>
+    <string name="conn_dialog_internet_label">Internet Perangkat</string>
+    <string name="conn_dialog_internet_on">Terhubung</string>
+    <string name="conn_dialog_internet_off">Terputus</string>
+    <string name="conn_dialog_firebase_label">Server Firebase Owner</string>
+    <string name="conn_dialog_firebase_synced">Terhubung &amp; sinkron</string>
+    <string name="conn_dialog_firebase_syncing">Sedang mengirim / memeriksa…</string>
+    <string name="conn_dialog_firebase_offline">Menunggu internet</string>
+    <string name="conn_dialog_firebase_local">Belum dihubungkan</string>
+    <string name="conn_dialog_firebase_error">Bermasalah</string>
+    <string name="conn_dialog_pending_label">Antrean Kirim Omset</string>
+    <string name="conn_dialog_pending_none">Semua data terkirim</string>
+    <string name="conn_dialog_pending_count">%1$d data menunggu terkirim</string>
+    <string name="conn_dialog_last_sync_label">Sinkron Terakhir</string>
+    <string name="conn_dialog_account_label">Akun Google</string>
+    <string name="conn_dialog_db_label">Database ID</string>
+    <string name="conn_dialog_check_btn">Cek Server</string>
+    <string name="conn_dialog_link_btn">Hubungkan Google</string>
+    <string name="conn_dialog_local_hint">Data omset saat ini hanya tersimpan di HP ini. Hubungkan akun Google yang sama dengan dashboard /owner agar omset terkirim otomatis.</string>
+    <string name="cd_connection_status">Lihat detail koneksi Firebase dan internet</string>
 </resources>

@@ -1,0 +1,204 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(value) {
+      return value is timestamp && value <= request.time;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidStoreSettings(data) {
+      return data.outletName is string && data.outletName.size() <= 80 &&
+             data.activeCashierName is string && data.activeCashierName.size() <= 60 &&
+             data.orderPrefix is string && data.orderPrefix.size() >= 1 && data.orderPrefix.size() <= 16 &&
+             data.menuSeeded is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMenuItem(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+             data.price is int && data.price >= 1 && data.price <= 10000000 &&
+             data.originalPrice is int && data.originalPrice >= 0 && data.originalPrice <= 10000000 &&
+             data.available is bool &&
+             data.hidden is bool &&
+             data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidOrderStatus(status) {
+      return status in ['PENDING', 'COOKING', 'READY', 'DONE', 'CANCELLED'];
+    }
+
+    function isValidOrder(data) {
+      return data.orderCode is string && data.orderCode.size() >= 1 && data.orderCode.size() <= 40 &&
+             data.dateIso is string && data.dateIso.size() == 10 &&
+             data.timeLabel is string && data.timeLabel.size() >= 1 && data.timeLabel.size() <= 10 &&
+             data.shiftLabel is string && data.shiftLabel.size() <= 40 &&
+             data.cashierName is string && data.cashierName.size() <= 60 &&
+             data.tableOrCustomer is string && data.tableOrCustomer.size() <= 60 &&
+             data.orderType in ['DINE_IN', 'TAKE_AWAY', 'DELIVERY'] &&
+             data.paymentMethod in ['TUNAI', 'QRIS', 'TRANSFER'] &&
+             isValidOrderStatus(data.status) &&
+             data.items is list && data.items.size() >= 1 && data.items.size() <= 40 &&
+             data.items[0] is map &&
+             data.totalAmount is int && data.totalAmount >= 0 && data.totalAmount <= 100000000 &&
+             data.paidAmount is int && data.paidAmount >= 0 && data.paidAmount <= 100000000 &&
+             data.changeAmount is int && data.changeAmount >= 0 && data.changeAmount <= 100000000 &&
+             data.note is string && data.note.size() <= 200 &&
+             data.printedOnce is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPettyCash(data) {
+      return data.dateIso is string && data.dateIso.size() == 10 &&
+             data.timeLabel is string && data.timeLabel.size() >= 1 && data.timeLabel.size() <= 10 &&
+             data.shiftLabel is string && data.shiftLabel.size() <= 40 &&
+             data.cashierName is string && data.cashierName.size() <= 60 &&
+             data.note is string && data.note.size() >= 1 && data.note.size() <= 120 &&
+             data.amount is int && data.amount >= 1 && data.amount <= 50000000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDrawerReport(data) {
+      return data.dateIso is string && data.dateIso.size() == 10 &&
+             data.dateTimeLabel is string && data.dateTimeLabel.size() >= 1 && data.dateTimeLabel.size() <= 40 &&
+             data.shiftLabel is string && data.shiftLabel.size() <= 40 &&
+             data.cashierName is string && data.cashierName.size() <= 60 &&
+             data.totalCash is int && data.totalCash >= 0 && data.totalCash <= 500000000 &&
+             data.modalAmount is int && data.modalAmount >= 0 && data.modalAmount <= 500000000 &&
+             data.netCash is int && data.netCash >= -500000000 && data.netCash <= 500000000 &&
+             data.qrisTotal is int && data.qrisTotal >= 0 && data.qrisTotal <= 500000000 &&
+             data.transferTotal is int && data.transferTotal >= 0 && data.transferTotal <= 500000000 &&
+             data.hasExpectedCash is bool &&
+             data.expectedCash is int && data.expectedCash >= 0 && data.expectedCash <= 500000000 &&
+             data.variance is int && data.variance >= -500000000 && data.variance <= 500000000 &&
+             data.summaryText is string && data.summaryText.size() <= 2000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- Per-User Multi-Device Cloud Collections ---
+    match /users/{userId} {
+      allow read, write: if false;
+
+      match /settings/{settingId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(settingId);
+        allow create: if isOwner(userId) &&
+                         isValidId(settingId) &&
+                         isValidStoreSettings(incoming()) &&
+                         incoming().keys().hasAll(['outletName', 'activeCashierName', 'orderPrefix', 'menuSeeded', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['outletName', 'activeCashierName', 'orderPrefix', 'menuSeeded', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) &&
+                         isValidId(settingId) &&
+                         isValidStoreSettings(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['outletName', 'activeCashierName', 'orderPrefix', 'menuSeeded', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(settingId);
+      }
+
+      match /menu_items/{itemId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(itemId);
+        allow create: if isOwner(userId) &&
+                         isValidId(itemId) &&
+                         isValidMenuItem(incoming()) &&
+                         incoming().keys().hasAll(['name', 'category', 'price', 'originalPrice', 'available', 'hidden', 'sortOrder', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'category', 'price', 'originalPrice', 'available', 'hidden', 'sortOrder', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) &&
+                         isValidId(itemId) &&
+                         isValidMenuItem(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'price', 'originalPrice', 'available', 'hidden', 'sortOrder', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(itemId);
+      }
+
+      match /orders/{orderId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(orderId);
+        allow create: if isOwner(userId) &&
+                         isValidId(orderId) &&
+                         isValidOrder(incoming()) &&
+                         incoming().keys().hasAll(['orderCode', 'dateIso', 'timeLabel', 'shiftLabel', 'cashierName', 'tableOrCustomer', 'orderType', 'paymentMethod', 'status', 'items', 'totalAmount', 'paidAmount', 'changeAmount', 'note', 'printedOnce', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['orderCode', 'dateIso', 'timeLabel', 'shiftLabel', 'cashierName', 'tableOrCustomer', 'orderType', 'paymentMethod', 'status', 'items', 'totalAmount', 'paidAmount', 'changeAmount', 'note', 'printedOnce', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) &&
+                         isValidId(orderId) &&
+                         isValidOrder(incoming()) &&
+                         existing().status != 'CANCELLED' &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().orderCode == existing().orderCode &&
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['printedOnce', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'printedOnce', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['note', 'tableOrCustomer', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['paymentMethod', 'paidAmount', 'changeAmount', 'note', 'updatedAt'])
+                         );
+        allow delete: if isOwner(userId) && isValidId(orderId);
+      }
+
+      match /petty_cash/{entryId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(entryId);
+        allow create: if isOwner(userId) &&
+                         isValidId(entryId) &&
+                         isValidPettyCash(incoming()) &&
+                         incoming().keys().hasAll(['dateIso', 'timeLabel', 'shiftLabel', 'cashierName', 'note', 'amount', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['dateIso', 'timeLabel', 'shiftLabel', 'cashierName', 'note', 'amount', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) &&
+                         isValidId(entryId) &&
+                         isValidPettyCash(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['note', 'amount', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(entryId);
+      }
+
+      match /drawer_reports/{reportId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(reportId);
+        allow create: if isOwner(userId) &&
+                         isValidId(reportId) &&
+                         isValidDrawerReport(incoming()) &&
+                         incoming().keys().hasAll(['dateIso', 'dateTimeLabel', 'shiftLabel', 'cashierName', 'totalCash', 'modalAmount', 'netCash', 'qrisTotal', 'transferTotal', 'hasExpectedCash', 'expectedCash', 'variance', 'summaryText', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['dateIso', 'dateTimeLabel', 'shiftLabel', 'cashierName', 'totalCash', 'modalAmount', 'netCash', 'qrisTotal', 'transferTotal', 'hasExpectedCash', 'expectedCash', 'variance', 'summaryText', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) &&
+                         isValidId(reportId) &&
+                         isValidDrawerReport(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['summaryText', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(reportId);
+      }
+    }
+  }
+}

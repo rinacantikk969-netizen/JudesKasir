@@ -157,7 +157,11 @@ data class KasirUiState(
     // Offline-first Room local transaction storage
     val showLocalTxSheet: Boolean = false,
     val localTransactions: List<LocalTransactionEntity> = emptyList(),
-    val savedMenuItems: List<LocalMenuItemEntity> = emptyList()
+    val savedMenuItems: List<LocalMenuItemEntity> = emptyList(),
+    // Permanent menu price & name overrides (never reset daily)
+    val showMenuPriceSheet: Boolean = false,
+    val menuPriceOverrides: List<MenuPriceOverride> = emptyList(),
+    val scrapedWebMenuItems: List<ScrapedWebMenuItem> = emptyList()
 )
 
 class KasirViewModel(application: Application) : AndroidViewModel(application) {
@@ -179,6 +183,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     private val pendingPrintQueue = ArrayDeque<Pair<ByteArray, String>>()
     private var printWorkerJob: Job? = null
     private var rawFlushJob: Job? = null
+    private var rawBufferFirstChunkAtMs: Long = 0L
     private var scanTimeoutJob: Job? = null
     private var lastPrintedBytes: ByteArray? = null
     private var lastPrintErrorMsg: String = ""
@@ -229,7 +234,10 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             shiftNoteMeta = prefs.getString(KasirConfig.KEY_SHIFT_NOTE_META, "").orEmpty(),
             shiftLabel = currentShiftLabel(loadShiftSchedule()),
             clockText = currentClockText(),
-            isNearShiftEnd = isCurrentlyNearShiftEnd(loadShiftSchedule())
+            isNearShiftEnd = isCurrentlyNearShiftEnd(loadShiftSchedule()),
+            menuPriceOverrides = MenuPriceOverrideCodec.decode(
+                prefs.getString(KasirConfig.KEY_MENU_PRICE_OVERRIDES, null)
+            )
         )
     )
     val uiState: StateFlow<KasirUiState> = _uiState.asStateFlow()
@@ -246,6 +254,9 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _webBtCallbackEvents = MutableSharedFlow<WebBluetoothCallbackEvent>(extraBufferCapacity = 4)
     val webBtCallbackEvents: SharedFlow<WebBluetoothCallbackEvent> = _webBtCallbackEvents.asSharedFlow()
+
+    private val _menuOverridesPushEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val menuOverridesPushEvents: SharedFlow<String> = _menuOverridesPushEvents.asSharedFlow()
 
     init {
         refreshPairedPrinters()
@@ -1002,7 +1013,8 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 activeCashierName = state.activeCashierName,
                 textZoom = state.textZoom,
                 defaultModalAmount = state.defaultModalAmount,
-                outletName = state.outletName
+                outletName = state.outletName,
+                menuPriceOverrides = state.menuPriceOverrides
             )
         )
     }
@@ -1018,6 +1030,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         val nextZoom = data.textZoom.coerceIn(85, 125)
         val nextDefaultModal = data.defaultModalAmount?.coerceAtLeast(0L) ?: state.defaultModalAmount
         val nextOutletName = data.outletName?.trim() ?: state.outletName
+        val nextMenuOverrides = data.menuPriceOverrides ?: state.menuPriceOverrides
 
         if (data.openItems != null) {
             editor.putString(KasirConfig.KEY_OPEN_ITEMS, ChecklistStorageCodec.encode(nextOpen))
@@ -1037,6 +1050,16 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         if (data.outletName != null) {
             editor.putString(KasirConfig.KEY_OUTLET_NAME, nextOutletName)
         }
+        if (data.menuPriceOverrides != null) {
+            val encodedOverrides = MenuPriceOverrideCodec.encode(nextMenuOverrides)
+            editor.putString(KasirConfig.KEY_MENU_PRICE_OVERRIDES, encodedOverrides)
+            _menuOverridesPushEvents.tryEmit(encodedOverrides)
+            viewModelScope.launch {
+                nextMenuOverrides.forEach { item ->
+                    localTxRepo.saveMenuItem(item.effectiveName, item.customPrice)
+                }
+            }
+        }
         editor.putString(KasirConfig.KEY_CASHIER_NAME, nextActiveCashier)
         editor.putInt(KasirConfig.KEY_TEXT_ZOOM, nextZoom)
         editor.apply()
@@ -1053,6 +1076,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 textZoom = nextZoom,
                 defaultModalAmount = nextDefaultModal,
                 outletName = nextOutletName,
+                menuPriceOverrides = nextMenuOverrides,
                 showBackupDialog = false
             )
         }
@@ -1593,24 +1617,45 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         emitMessage(msg)
     }
 
+    private fun flushRawEscPosBufferNow() {
+        rawFlushJob?.cancel()
+        rawFlushJob = null
+        val payload = synchronized(rawEscPosLock) {
+            rawBufferFirstChunkAtMs = 0L
+            val out = rawEscPosBuffer.toByteArray()
+            rawEscPosBuffer.reset()
+            out
+        }
+        if (payload.isNotEmpty()) {
+            sendThermalBytes(
+                bytes = payload,
+                jobLabel = appContext.getString(R.string.printer_label_raw)
+            )
+        }
+    }
+
     fun enqueueRawEscPosBytes(chunk: ByteArray) {
+        val now = System.currentTimeMillis()
+        val shouldFlushImmediately: Boolean
         synchronized(rawEscPosLock) {
+            if (rawEscPosBuffer.size() == 0) {
+                rawBufferFirstChunkAtMs = now
+            }
             rawEscPosBuffer.write(chunk)
+            val elapsedMs = now - rawBufferFirstChunkAtMs
+            shouldFlushImmediately =
+                EscPosCompletionDetector.containsCutCommand(chunk) ||
+                    rawEscPosBuffer.size() >= RAW_IMMEDIATE_FLUSH_BYTES ||
+                    elapsedMs >= RAW_MAX_BUFFER_WAIT_MS
+        }
+        if (shouldFlushImmediately) {
+            flushRawEscPosBufferNow()
+            return
         }
         rawFlushJob?.cancel()
         rawFlushJob = viewModelScope.launch {
-            delay(180L)
-            val payload = synchronized(rawEscPosLock) {
-                val out = rawEscPosBuffer.toByteArray()
-                rawEscPosBuffer.reset()
-                out
-            }
-            if (payload.isNotEmpty()) {
-                sendThermalBytes(
-                    bytes = payload,
-                    jobLabel = appContext.getString(R.string.printer_label_raw)
-                )
-            }
+            delay(RAW_IDLE_DEBOUNCE_MS)
+            flushRawEscPosBufferNow()
         }
     }
 
@@ -1856,6 +1901,98 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // Permanent menu price & name overrides (syncs to WebView & offline Room quick-pick menu)
+    fun openMenuPriceSheet() {
+        _uiState.update { it.copy(showMenuPriceSheet = true) }
+    }
+
+    fun dismissMenuPriceSheet() {
+        _uiState.update { it.copy(showMenuPriceSheet = false) }
+    }
+
+    fun setScrapedWebMenuItems(items: List<ScrapedWebMenuItem>) {
+        _uiState.update { it.copy(scrapedWebMenuItems = items) }
+        if (items.isEmpty()) {
+            emitMessage(appContext.getString(R.string.menu_price_pull_empty_toast))
+        } else {
+            emitMessage(appContext.getString(R.string.menu_price_pull_found_toast, items.size))
+        }
+    }
+
+    fun getMenuOverridesJson(): String {
+        return MenuPriceOverrideCodec.encode(_uiState.value.menuPriceOverrides)
+    }
+
+    fun saveMenuPriceOverride(
+        originalName: String,
+        displayName: String = originalName,
+        customPrice: Long,
+        originalPrice: Long = 0L,
+        category: String = "",
+        fromWebBridge: Boolean = false
+    ) {
+        val cleanOrig = originalName.trim()
+        if (cleanOrig.isEmpty() || customPrice <= 0L) return
+        val updated = MenuPriceOverrideCodec.upsert(
+            existing = _uiState.value.menuPriceOverrides,
+            originalName = cleanOrig,
+            displayName = displayName,
+            customPrice = customPrice,
+            originalPrice = originalPrice,
+            category = category
+        )
+        val encoded = MenuPriceOverrideCodec.encode(updated)
+        prefs.edit().putString(KasirConfig.KEY_MENU_PRICE_OVERRIDES, encoded).apply()
+        _uiState.update { it.copy(menuPriceOverrides = updated) }
+
+        val effectiveName = displayName.trim().ifEmpty { cleanOrig }
+        viewModelScope.launch {
+            localTxRepo.saveMenuItem(effectiveName, customPrice)
+        }
+        if (!fromWebBridge) {
+            _menuOverridesPushEvents.tryEmit(encoded)
+            val nf = java.text.NumberFormat.getNumberInstance(java.util.Locale.forLanguageTag("id-ID"))
+            emitMessage(
+                appContext.getString(
+                    R.string.menu_price_saved_toast,
+                    effectiveName,
+                    "Rp${nf.format(customPrice)}"
+                )
+            )
+        }
+    }
+
+    fun deleteMenuPriceOverride(item: MenuPriceOverride) {
+        val updated = MenuPriceOverrideCodec.removeById(_uiState.value.menuPriceOverrides, item.id)
+        val encoded = MenuPriceOverrideCodec.encode(updated)
+        prefs.edit().putString(KasirConfig.KEY_MENU_PRICE_OVERRIDES, encoded).apply()
+        _uiState.update { it.copy(menuPriceOverrides = updated) }
+        _menuOverridesPushEvents.tryEmit(encoded)
+        emitMessage(appContext.getString(R.string.menu_price_deleted_toast, item.effectiveName))
+    }
+
+    fun clearAllMenuPriceOverrides() {
+        prefs.edit().remove(KasirConfig.KEY_MENU_PRICE_OVERRIDES).apply()
+        _uiState.update { it.copy(menuPriceOverrides = emptyList()) }
+        _menuOverridesPushEvents.tryEmit("[]")
+        emitMessage(appContext.getString(R.string.menu_price_cleared_toast))
+    }
+
+    fun getWebMenuStorageSnapshotJson(): String {
+        val map = WebMenuStorageSnapshotCodec.decode(
+            prefs.getString(KasirConfig.KEY_WEB_MENU_STORAGE_SNAPSHOT, null)
+        )
+        return WebMenuStorageSnapshotCodec.encode(map)
+    }
+
+    fun saveWebMenuStorageSnapshot(key: String, value: String) {
+        val existing = prefs.getString(KasirConfig.KEY_WEB_MENU_STORAGE_SNAPSHOT, null)
+        val updated = WebMenuStorageSnapshotCodec.upsertEntry(existing, key, value) ?: return
+        if (updated != existing) {
+            prefs.edit().putString(KasirConfig.KEY_WEB_MENU_STORAGE_SNAPSHOT, updated).apply()
+        }
+    }
+
     // Kiosk mode & PIN management
     fun requestEnterKioskMode() {
         _uiState.update { it.copy(showPrinterSheet = false) }
@@ -1985,5 +2122,8 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         const val BLUETOOTH_SCAN_TIMEOUT_MS = 14_000L
         const val MAX_CACHED_RECEIPT_BYTES = 512 * 1024
         const val PRINT_ERROR_COOLDOWN_MS = 4_000L
+        const val RAW_IDLE_DEBOUNCE_MS = 40L
+        const val RAW_MAX_BUFFER_WAIT_MS = 250L
+        const val RAW_IMMEDIATE_FLUSH_BYTES = 2048
     }
 }

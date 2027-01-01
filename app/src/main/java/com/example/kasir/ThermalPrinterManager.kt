@@ -357,33 +357,145 @@ object EscPosRasterEncoder {
         return out.toByteArray()
     }
 
+    /**
+     * Fast direct primitive-loop bitmap encoder (no per-pixel boxed lambda overhead)
+     * that trims top/bottom white margins and replaces long blank gaps with ESC J feeds.
+     */
     fun encodeBitmap(
         bitmap: android.graphics.Bitmap,
         threshold: Int = 185,
-        feedLines: Int = 4
+        feedLines: Int = 4,
+        bandHeight: Int = 256,
+        blankRunSkipThreshold: Int = 16
     ): ByteArray {
         val width = bitmap.width
         val height = bitmap.height
+        val safeWidth = width.coerceAtLeast(8)
+        val widthBytes = (safeWidth + 7) / 8
         val pixels = IntArray(width * height)
         bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-        return encodeTrimmedMonochrome(
-            widthPx = width,
-            heightPx = height,
-            isBlack = { x, y ->
-                val argb = pixels[y * width + x]
-                val a = (argb ushr 24) and 0xFF
-                if (a < 128) {
-                    false
-                } else {
-                    val r = (argb ushr 16) and 0xFF
-                    val g = (argb ushr 8) and 0xFF
-                    val b = argb and 0xFF
-                    val luminance = (r * 299 + g * 587 + b * 114) / 1000
-                    luminance < threshold
+
+        var firstBlackRow = -1
+        var lastBlackRow = -1
+        val rowBytes = Array(height) { ByteArray(widthBytes) }
+        val thresholdScaled = threshold * 1000
+
+        for (y in 0 until height) {
+            val rowOffset = y * width
+            val buf = rowBytes[y]
+            var hasInk = false
+            for (bx in 0 until widthBytes) {
+                var packed = 0
+                val baseX = bx * 8
+                for (bit in 0 until 8) {
+                    val x = baseX + bit
+                    if (x < width) {
+                        val argb = pixels[rowOffset + x]
+                        val a = (argb ushr 24) and 0xFF
+                        if (a >= 128) {
+                            val r = (argb ushr 16) and 0xFF
+                            val g = (argb ushr 8) and 0xFF
+                            val b = argb and 0xFF
+                            if (r * 299 + g * 587 + b * 114 < thresholdScaled) {
+                                packed = packed or (1 shl (7 - bit))
+                            }
+                        }
+                    }
                 }
-            },
-            feedLines = feedLines
+                if (packed != 0) hasInk = true
+                buf[bx] = packed.toByte()
+            }
+            if (hasInk) {
+                if (firstBlackRow == -1) firstBlackRow = y
+                lastBlackRow = y
+            }
+        }
+
+        val out = ByteArrayOutputStream(minOf(height * widthBytes, 32 * 1024).coerceAtLeast(64))
+        out.write(INIT)
+        out.write(ALIGN_CENTER)
+
+        if (firstBlackRow == -1) {
+            out.write(byteArrayOf(0x1B, 0x64, feedLines.coerceIn(1, 8).toByte(), 0x1D, 0x56, 0x42, 0x00))
+            return out.toByteArray()
+        }
+
+        fun isRowBlank(row: ByteArray): Boolean {
+            for (i in row.indices) {
+                if (row[i] != 0.toByte()) return false
+            }
+            return true
+        }
+
+        var y = firstBlackRow
+        val endY = lastBlackRow + 1
+        while (y < endY) {
+            var blankCount = 0
+            while (y + blankCount < endY && isRowBlank(rowBytes[y + blankCount])) {
+                blankCount++
+            }
+            if (blankCount >= blankRunSkipThreshold) {
+                var remaining = blankCount
+                while (remaining > 0) {
+                    val step = minOf(255, remaining)
+                    out.write(byteArrayOf(0x1B, 0x4A, step.toByte()))
+                    remaining -= step
+                }
+                y += blankCount
+                continue
+            }
+
+            val sliceStart = y
+            var cursor = y
+            var consecutiveBlank = 0
+            while (cursor < endY && (cursor - sliceStart) < bandHeight) {
+                if (isRowBlank(rowBytes[cursor])) {
+                    consecutiveBlank++
+                    if (consecutiveBlank >= blankRunSkipThreshold) {
+                        cursor -= (consecutiveBlank - 1)
+                        break
+                    }
+                } else {
+                    consecutiveBlank = 0
+                }
+                cursor++
+            }
+            val sliceHeight = (cursor - sliceStart).coerceAtLeast(1)
+            out.write(
+                byteArrayOf(
+                    0x1D, 0x76, 0x30, 0x00,
+                    (widthBytes and 0xFF).toByte(),
+                    ((widthBytes shr 8) and 0xFF).toByte(),
+                    (sliceHeight and 0xFF).toByte(),
+                    ((sliceHeight shr 8) and 0xFF).toByte()
+                )
+            )
+            for (rowIdx in sliceStart until (sliceStart + sliceHeight)) {
+                out.write(rowBytes[rowIdx])
+            }
+            y = sliceStart + sliceHeight
+        }
+
+        out.write(
+            byteArrayOf(0x1B, 0x64, feedLines.coerceIn(1, 8).toByte(), 0x1D, 0x56, 0x42, 0x00)
         )
+        return out.toByteArray()
+    }
+}
+
+object EscPosCompletionDetector {
+    /**
+     * Detects ESC/POS paper-cut commands so buffered raw Web Bluetooth chunks
+     * can flush immediately to the printer without waiting for debounce timeouts.
+     */
+    fun containsCutCommand(bytes: ByteArray): Boolean {
+        for (i in 0 until bytes.size - 1) {
+            val b0 = bytes[i].toInt() and 0xFF
+            val b1 = bytes[i + 1].toInt() and 0xFF
+            if (b0 == 0x1D && b1 == 0x56) return true // GS V
+            if (b0 == 0x1B && (b1 == 0x69 || b1 == 0x6D)) return true // ESC i / ESC m
+        }
+        return false
     }
 }
 
@@ -644,8 +756,8 @@ class ThermalPrinterManager(private val context: Context) {
     private companion object {
         val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
         const val CHUNK_SIZE_BYTES = 1024
-        const val CHUNK_DELAY_MS = 4L
-        const val TAIL_DELAY_MS = 60L
-        const val RECONNECT_DELAY_MS = 250L
+        const val CHUNK_DELAY_MS = 1L
+        const val TAIL_DELAY_MS = 15L
+        const val RECONNECT_DELAY_MS = 180L
     }
 }

@@ -6,7 +6,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.WindowCompat
-import com.example.kasir.KasirScreen
+import com.example.kasir.cloud.UnifiedKasirApp
 import com.example.ui.theme.JudesKasirTheme
 
 class MainActivity : ComponentActivity() {
@@ -28,7 +28,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             JudesKasirTheme(darkTheme = false) {
-                KasirScreen()
+                UnifiedKasirApp()
             }
         }
     }

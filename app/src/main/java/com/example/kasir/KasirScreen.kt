@@ -63,6 +63,7 @@ import com.example.kasir.components.ExitFullscreenPill
 import com.example.kasir.components.ExitKioskPill
 import com.example.kasir.components.FullscreenCalculatorFab
 import com.example.kasir.components.InstallGuideSheet
+import com.example.kasir.components.MenuPriceOverridesSheet
 import com.example.kasir.components.KasirBluetoothPickerDialog
 import com.example.kasir.components.KasirConfirmDialog
 import com.example.kasir.components.KasirErrorOverlay
@@ -126,6 +127,15 @@ fun KasirScreen(
                     KasirWebViewHelper.resolveBluetoothRequest(wv, event.requestId, event.printerJson)
                 is WebBluetoothCallbackEvent.Reject ->
                     KasirWebViewHelper.rejectBluetoothRequest(wv, event.requestId, event.reason)
+            }
+        }
+    }
+
+    // Push updated permanent menu price overrides live into the open WebView
+    LaunchedEffect(Unit) {
+        viewModel.menuOverridesPushEvents.collect { overridesJson ->
+            webViewRef?.let { wv ->
+                KasirWebViewHelper.pushMenuOverrides(wv, overridesJson)
             }
         }
     }
@@ -443,6 +453,25 @@ fun KasirScreen(
                                 },
                                 onGetSelectedPrinterJson = {
                                     viewModel.getSelectedPrinterBridgeJson()
+                                },
+                                onGetMenuOverridesJson = {
+                                    viewModel.getMenuOverridesJson()
+                                },
+                                onSaveMenuPriceOverride = { orig, display, price, origPrice, cat ->
+                                    viewModel.saveMenuPriceOverride(
+                                        originalName = orig,
+                                        displayName = display,
+                                        customPrice = price,
+                                        originalPrice = origPrice,
+                                        category = cat,
+                                        fromWebBridge = true
+                                    )
+                                },
+                                onGetMenuStorageSnapshotJson = {
+                                    viewModel.getWebMenuStorageSnapshotJson()
+                                },
+                                onSaveMenuStorageSnapshot = { key, value ->
+                                    viewModel.saveWebMenuStorageSnapshot(key, value)
                                 }
                             ).also { webViewRef = it }
                         },
@@ -673,7 +702,18 @@ fun KasirScreen(
                 lastPrintedTime = uiState.lastPrintedTime,
                 localTxTodayCount = localTxTodayCount,
                 localTxPendingCount = localTxPendingCount,
+                menuPriceOverrideCount = uiState.menuPriceOverrides.size,
                 onOpenLocalTransactions = { viewModel.openLocalTransactionsSheet() },
+                onOpenMenuPrices = {
+                    viewModel.openMenuPriceSheet()
+                    webViewRef?.let { wv ->
+                        KasirWebViewHelper.scrapeMenuItemsFromWeb(wv) { scraped ->
+                            if (scraped.isNotEmpty()) {
+                                viewModel.setScrapedWebMenuItems(scraped)
+                            }
+                        }
+                    }
+                },
                 onReprintLastReceipt = { viewModel.reprintLastReceipt() },
                 onOpenCalculator = { viewModel.openCalculatorSheet() },
                 onOpenCashDrawer = { viewModel.openCashDrawerSheet() },
@@ -747,7 +787,8 @@ fun KasirScreen(
                 uiState.activeCashierName,
                 uiState.textZoom,
                 uiState.defaultModalAmount,
-                uiState.outletName
+                uiState.outletName,
+                uiState.menuPriceOverrides
             ) {
                 viewModel.exportSettingsBackupJson()
             }
@@ -1136,6 +1177,47 @@ fun KasirScreen(
                     viewModel.showMessage(context.getString(R.string.local_tx_invalid_amount_toast))
                 },
                 onDismiss = { viewModel.dismissLocalTransactionsSheet() }
+            )
+        }
+
+        // Persistent menu price & name overrides sheet (anti daily reset)
+        if (uiState.showMenuPriceSheet) {
+            MenuPriceOverridesSheet(
+                overrides = uiState.menuPriceOverrides,
+                scrapedWebItems = uiState.scrapedWebMenuItems,
+                onPullFromWeb = {
+                    KasirWebViewHelper.scrapeMenuItemsFromWeb(webViewRef) { scraped ->
+                        viewModel.setScrapedWebMenuItems(scraped)
+                    }
+                },
+                onSaveOverride = { orig, display, price, origPrice, cat ->
+                    viewModel.saveMenuPriceOverride(
+                        originalName = orig,
+                        displayName = display,
+                        customPrice = price,
+                        originalPrice = origPrice,
+                        category = cat,
+                        fromWebBridge = false
+                    )
+                },
+                onDeleteOverride = { item ->
+                    viewModel.runWithPinIfConfigured(
+                        context.getString(R.string.pin_action_delete_menu_price)
+                    ) {
+                        viewModel.deleteMenuPriceOverride(item)
+                    }
+                },
+                onClearAll = {
+                    viewModel.runWithPinIfConfigured(
+                        context.getString(R.string.pin_action_clear_menu_prices)
+                    ) {
+                        viewModel.clearAllMenuPriceOverrides()
+                    }
+                },
+                onInvalidInput = {
+                    viewModel.showMessage(context.getString(R.string.menu_price_invalid_toast))
+                },
+                onDismiss = { viewModel.dismissMenuPriceSheet() }
             )
         }
 

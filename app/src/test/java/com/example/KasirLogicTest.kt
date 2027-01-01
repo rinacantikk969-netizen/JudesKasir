@@ -1,6 +1,7 @@
 package com.example
 
 import android.bluetooth.BluetoothClass
+import android.content.Context
 import com.example.kasir.BatteryStatus
 import com.example.kasir.BluetoothErrorFormatter
 import com.example.kasir.BluetoothPrinterScorer
@@ -11,12 +12,16 @@ import com.example.kasir.ChecklistTask
 import com.example.kasir.DiscoveredPrinter
 import com.example.kasir.DrawerHistoryCodec
 import com.example.kasir.DrawerHistoryEntry
+import com.example.kasir.EscPosCompletionDetector
 import com.example.kasir.EscPosFormatter
 import com.example.kasir.EscPosRasterEncoder
 import com.example.kasir.KasirConfig
+import com.example.kasir.KasirMenuPriceBridgeScript
 import com.example.kasir.KasirPrinterBridgeScript
 import com.example.kasir.KasirShortcut
 import com.example.kasir.CashierListCodec
+import com.example.kasir.MenuPriceOverride
+import com.example.kasir.MenuPriceOverrideCodec
 import com.example.kasir.PaperWidth
 import com.example.kasir.PettyCashCodec
 import com.example.kasir.PettyCashEntry
@@ -33,7 +38,31 @@ import com.example.kasir.ShiftScheduleConfigCodec
 import com.example.kasir.ShiftScheduleHelper
 import com.example.kasir.ShiftSlot
 import com.example.kasir.SignalStrength
+import com.example.kasir.WebMenuStorageSnapshotCodec
 import com.example.kasir.WeeklyRecapBuilder
+import com.example.kasir.cloud.CloudDrawerReport
+import com.example.kasir.cloud.CloudMenuItem
+import com.example.kasir.cloud.CloudOrder
+import com.example.kasir.cloud.CloudOrderCodeHelper
+import com.example.kasir.cloud.CloudOrderLineItem
+import com.example.kasir.cloud.CloudOrderStatus
+import com.example.kasir.cloud.CloudPettyCash
+import com.example.kasir.cloud.CloudReceiptFormatter
+import com.example.kasir.cloud.CloudStoreSettings
+import com.example.kasir.cloud.CloudSyncSnapshot
+import com.example.kasir.cloud.CloudSyncState
+import com.example.kasir.cloud.CloudSyncStatusResolver
+import com.example.kasir.cloud.DiscountMode
+import com.example.kasir.cloud.KasirAuthManager
+import com.example.kasir.cloud.KitchenTimerHelper
+import com.example.kasir.cloud.KitchenUrgency
+import com.example.kasir.cloud.LocalPosBackupCodec
+import com.example.kasir.cloud.LocalPosBackupPayload
+import com.example.kasir.cloud.OrderDiscountHelper
+import com.example.kasir.cloud.OrderMetaHelper
+import com.example.kasir.cloud.QuickVariantCatalog
+import com.example.kasir.cloud.ReportPeriod
+import com.example.kasir.cloud.SalesAnalyticsHelper
 import com.example.kasir.local.LocalTransactionEntity
 import com.example.kasir.local.OfflineOrderCodeGenerator
 import com.example.kasir.local.OfflineReceiptFormatter
@@ -49,6 +78,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.nio.charset.Charset
 import java.util.concurrent.TimeUnit
@@ -1058,4 +1088,455 @@ class KasirLogicTest {
         }
         assertTrue("Expected ESC J 59 dot-feed skip between row 30 and row 90", hasEscJ)
     }
+
+    @Test
+    fun `escpos completion detector identifies GS V, ESC i, and ESC m cut commands`() {
+        val gsV = byteArrayOf(0x1B, 0x64, 0x03, 0x1D, 0x56, 0x42, 0x00)
+        val escI = byteArrayOf(0x41, 0x1B, 0x69)
+        val escM = byteArrayOf(0x1B, 0x6D, 0x00)
+        val plainText = "Bakmie Judes Rp31.000".toByteArray(Charsets.US_ASCII)
+
+        assertTrue(EscPosCompletionDetector.containsCutCommand(gsV))
+        assertTrue(EscPosCompletionDetector.containsCutCommand(escI))
+        assertTrue(EscPosCompletionDetector.containsCutCommand(escM))
+        assertFalse(EscPosCompletionDetector.containsCutCommand(plainText))
+        assertFalse(EscPosCompletionDetector.containsCutCommand(byteArrayOf()))
+        assertFalse(EscPosCompletionDetector.containsCutCommand(byteArrayOf(0x1D)))
+    }
+
+    @Test
+    fun `menu price override codec round trips deduplicates upserts and removes items`() {
+        var list = MenuPriceOverrideCodec.upsert(
+            existing = emptyList(),
+            originalName = "Paket Beli 5 Bakmie Gratis 1",
+            displayName = "Paket 5+1 Bakmie",
+            customPrice = 65_000L,
+            originalPrice = 60_000L,
+            category = "Paket Hemat",
+            nowMs = 1000L
+        )
+        list = MenuPriceOverrideCodec.upsert(
+            existing = list,
+            originalName = "  paket beli 5 bakmie gratis 1  ",
+            displayName = "Paket 5+1 Hemat",
+            customPrice = 68_000L,
+            originalPrice = 60_000L,
+            category = "Paket Hemat",
+            nowMs = 2000L
+        )
+        assertEquals(1, list.size)
+        assertEquals("Paket 5+1 Hemat", list[0].effectiveName)
+        assertEquals(68_000L, list[0].customPrice)
+        assertEquals(60_000L, list[0].originalPrice)
+
+        val encoded = MenuPriceOverrideCodec.encode(list)
+        val decoded = MenuPriceOverrideCodec.decode(encoded)
+        assertEquals(1, decoded.size)
+        assertEquals(68_000L, decoded[0].customPrice)
+
+        val dirty = """[{"originalName":"","customPrice":10000},{"originalName":"Es Teh","customPrice":0},{"originalName":"Es Teh","customPrice":6000,"updatedAtMs":10},{"originalName":"es teh","customPrice":7000,"updatedAtMs":20}]"""
+        val cleaned = MenuPriceOverrideCodec.decode(dirty)
+        assertEquals(1, cleaned.size)
+        assertEquals(7_000L, cleaned[0].customPrice)
+
+        assertTrue(MenuPriceOverrideCodec.removeById(list, list[0].id).isEmpty())
+
+        val scraped = MenuPriceOverrideCodec.decodeScrapedItems(
+            """[{"originalName":"Bakmie Rawit","currentPrice":22000,"originalPrice":20000,"category":"Bakmie"},{"originalName":"bakmie rawit","currentPrice":22000}]"""
+        )
+        assertEquals(1, scraped.size)
+        assertEquals(22_000L, scraped[0].currentPrice)
+    }
+
+    @Test
+    fun `web menu storage snapshot filters safely and ignores empty reset overwrites`() {
+        assertTrue(WebMenuStorageSnapshotCodec.isMenuOverrideKey("judes_menu_overrides"))
+        assertTrue(WebMenuStorageSnapshotCodec.isMenuOverrideKey("customHargaBawaan"))
+        assertFalse(WebMenuStorageSnapshotCodec.isMenuOverrideKey("auth_token_menu"))
+        assertFalse(WebMenuStorageSnapshotCodec.isMenuOverrideKey("active_order_items"))
+        assertFalse(WebMenuStorageSnapshotCodec.isMenuOverrideKey("printer_settings"))
+
+        val snap1 = WebMenuStorageSnapshotCodec.upsertEntry(
+            existingRaw = null,
+            key = "menu_price_overrides",
+            value = """{"paket5":65000}"""
+        )
+        assertEquals(mapOf("menu_price_overrides" to """{"paket5":65000}"""), WebMenuStorageSnapshotCodec.decode(snap1))
+
+        // Empty resets must NEVER overwrite a valid saved snapshot
+        assertNull(WebMenuStorageSnapshotCodec.upsertEntry(snap1, "menu_price_overrides", "{}"))
+        assertNull(WebMenuStorageSnapshotCodec.upsertEntry(snap1, "menu_price_overrides", "[]"))
+        assertNull(WebMenuStorageSnapshotCodec.upsertEntry(snap1, "menu_price_overrides", ""))
+        assertNull(WebMenuStorageSnapshotCodec.upsertEntry(snap1, "auth_session_token", "abc"))
+    }
+
+    @Test
+    fun `settings backup codec round trips menu price overrides and keeps legacy compatibility`() {
+        val override = MenuPriceOverride(
+            id = "m1",
+            originalName = "Dimsum Ayam",
+            displayName = "Dimsum Ayam Isi 4",
+            customPrice = 18_000L,
+            originalPrice = 15_000L,
+            category = "Dimsum",
+            updatedAtMs = 5000L
+        )
+        val encoded = SettingsBackupCodec.encode(
+            SettingsBackupData(
+                textZoom = 100,
+                menuPriceOverrides = listOf(override)
+            )
+        )
+        val decoded = SettingsBackupCodec.decode(encoded)
+        assertEquals(1, decoded?.menuPriceOverrides?.size)
+        assertEquals("Dimsum Ayam Isi 4", decoded?.menuPriceOverrides?.first()?.effectiveName)
+        assertEquals(18_000L, decoded?.menuPriceOverrides?.first()?.customPrice)
+
+        val legacy = SettingsBackupCodec.decode("""{"app":"Judes Kasir","version":1,"textZoom":100}""")
+        assertNull(legacy?.menuPriceOverrides)
+
+        assertTrue(KasirMenuPriceBridgeScript.SCRIPT.contains("window.AndroidMenu"))
+        assertTrue(KasirMenuPriceBridgeScript.SCRIPT.contains("__judesUpdateMenuOverrides"))
+        assertTrue(KasirMenuPriceBridgeScript.SCRIPT.contains("__judesScrapeMenuItems"))
+    }
+
+    @Test
+    fun `cloud order code helper and status transitions behave safely`() {
+        assertEquals(
+            "BJ-270101-001",
+            CloudOrderCodeHelper.nextOrderCode("BJ", "2027-01-01", emptyList())
+        )
+        assertEquals(
+            "BJ-270101-005",
+            CloudOrderCodeHelper.nextOrderCode(
+                prefix = "bj",
+                dateIso = "2027-01-01",
+                existingCodesToday = listOf("BJ-270101-001", "BJ-270101-004")
+            )
+        )
+        assertEquals(CloudOrderStatus.COOKING, CloudOrderStatus.PENDING.nextKitchenStatus())
+        assertEquals(CloudOrderStatus.READY, CloudOrderStatus.COOKING.nextKitchenStatus())
+        assertEquals(CloudOrderStatus.DONE, CloudOrderStatus.READY.nextKitchenStatus())
+        assertNull(CloudOrderStatus.DONE.nextKitchenStatus())
+        assertNull(CloudOrderStatus.CANCELLED.nextKitchenStatus())
+        assertEquals(CloudOrderStatus.PENDING, CloudOrderStatus.fromName("INVALID"))
+    }
+
+    @Test
+    fun `cloud receipt formatter outputs customer receipt and kitchen ticket cleanly`() {
+        val order = CloudOrder(
+            id = "ord_1",
+            orderCode = "BJ-270101-007",
+            dateIso = "2027-01-01",
+            timeLabel = "12:30",
+            shiftLabel = "Shift Pagi",
+            cashierName = "Sari",
+            tableOrCustomer = "Meja 3",
+            orderType = OrderType.DINE_IN.name,
+            paymentMethod = PaymentMethod.TUNAI.name,
+            status = CloudOrderStatus.PENDING.name,
+            items = listOf(
+                CloudOrderLineItem("Bakmie Rawit Katsu", 2, 22_000L, "Tidak pakai daun bawang").toMap(),
+                CloudOrderLineItem("Es Teh Manis", 1, 5_000L).toMap()
+            ),
+            totalAmount = 49_000L,
+            paidAmount = 50_000L,
+            changeAmount = 1_000L,
+            note = "Cepat ya",
+            printedOnce = false
+        )
+
+        val receipt = CloudReceiptFormatter.formatCustomerReceipt(order, "Cabang Dago", PaperWidth.MM_58)
+        assertTrue(receipt.contains("BAKMIE JUDES"))
+        assertTrue(receipt.contains("Cabang Dago"))
+        assertTrue(receipt.contains("BJ-270101-007"))
+        assertTrue(receipt.contains("2x Bakmie Rawit Katsu"))
+        assertTrue(receipt.contains("Rp49.000"))
+        assertTrue(receipt.contains("Rp1.000"))
+        assertTrue(receipt.contains("Cepat ya"))
+
+        val ticket = CloudReceiptFormatter.formatKitchenTicket(order, "Cabang Dago", PaperWidth.MM_58)
+        assertTrue(ticket.contains("TIKET DAPUR"))
+        assertTrue(ticket.contains("Meja 3"))
+        assertTrue(ticket.contains("2x Bakmie Rawit Katsu"))
+        assertTrue(ticket.contains("Tidak pakai daun bawang"))
+        assertTrue(ticket.contains("CATATAN: Cepat ya"))
+    }
+
+    @Test
+    fun `kasir auth manager handles setup login case-insensitive id lockout change and logout`() {
+        val prefs = RuntimeEnvironment.getApplication()
+            .getSharedPreferences("test_kasir_auth_${System.nanoTime()}", Context.MODE_PRIVATE)
+        var nowMs = 10_000L
+        val auth = KasirAuthManager(prefs) { nowMs }
+
+        assertFalse(auth.isAccountConfigured())
+        assertFalse(auth.isLoggedIn())
+        assertEquals("BAKMIE JUDES CHB", auth.getConfiguredKasirId())
+
+        // Validation rejects short ID or password
+        assertTrue(auth.setupAccount("ab", "pass12").isFailure)
+        assertTrue(auth.setupAccount("BAKMIE JUDES CHB", "12").isFailure)
+
+        // First-run setup hashes password and logs in immediately
+        val setupResult = auth.setupAccount("  BAKMIE   JUDES CHB  ", "kasir99")
+        assertTrue(setupResult.isSuccess)
+        assertEquals("BAKMIE JUDES CHB", setupResult.getOrNull())
+        assertTrue(auth.isAccountConfigured())
+        assertTrue(auth.isLoggedIn())
+        assertFalse(
+            "Plaintext password must never be stored in SharedPreferences",
+            prefs.all.values.any { it.toString().contains("kasir99") }
+        )
+
+        // Logout clears session but keeps account configured
+        auth.logout()
+        assertTrue(auth.isAccountConfigured())
+        assertFalse(auth.isLoggedIn())
+
+        // Case-insensitive ID login succeeds
+        assertTrue(auth.verifyAndLogin("bakmie judes chb", "kasir99").isSuccess)
+        assertTrue(auth.isLoggedIn())
+
+        // 5 failed attempts trigger 30s lockout
+        auth.logout()
+        repeat(4) {
+            assertTrue(auth.verifyAndLogin("BAKMIE JUDES CHB", "salah").isFailure)
+            assertEquals(0L, auth.remainingLockoutSeconds())
+        }
+        assertTrue(auth.verifyAndLogin("BAKMIE JUDES CHB", "salah").isFailure)
+        assertTrue(auth.remainingLockoutSeconds() in 29L..30L)
+        assertTrue(auth.verifyAndLogin("BAKMIE JUDES CHB", "kasir99").isFailure)
+
+        // After 30s cooldown, valid login succeeds again
+        nowMs += 30_001L
+        assertEquals(0L, auth.remainingLockoutSeconds())
+        assertTrue(auth.verifyAndLogin("BAKMIE JUDES CHB", "kasir99").isSuccess)
+
+        // Changing credentials requires matching current password
+        assertTrue(auth.changeCredentials("wrong", "OUTLET BARU", "baru88").isFailure)
+        assertTrue(auth.changeCredentials("kasir99", "OUTLET BARU", "baru88").isSuccess)
+        auth.logout()
+        assertTrue(auth.verifyAndLogin("BAKMIE JUDES CHB", "kasir99").isFailure)
+        assertTrue(auth.verifyAndLogin("outlet baru", "baru88").isSuccess)
+    }
+
+    @Test
+    fun `order discount helper computes percent and nominal safely`() {
+        val none = OrderDiscountHelper.compute(50_000L, DiscountMode.NONE, "20")
+        assertEquals(0L, none.discountAmount)
+        assertEquals(50_000L, none.finalTotal)
+        assertNull(none.label)
+
+        val pct = OrderDiscountHelper.compute(50_000L, DiscountMode.PERCENT, "10")
+        assertEquals(5_000L, pct.discountAmount)
+        assertEquals(45_000L, pct.finalTotal)
+        assertTrue(pct.label?.contains("10%") == true)
+
+        val pctClamped = OrderDiscountHelper.compute(40_000L, DiscountMode.PERCENT, "150")
+        assertEquals(40_000L, pctClamped.discountAmount)
+        assertEquals(0L, pctClamped.finalTotal)
+
+        val nominalCapped = OrderDiscountHelper.compute(25_000L, DiscountMode.NOMINAL, "99000")
+        assertEquals(25_000L, nominalCapped.discountAmount)
+        assertEquals(0L, nominalCapped.finalTotal)
+    }
+
+    @Test
+    fun `order meta helper encodes open bill and discount tags and settles cleanly`() {
+        val note = OrderMetaHelper.buildOrderNote(
+            userNote = "Meja dekat jendela",
+            isOpenBill = true,
+            discountLabel = "10% (-Rp5.000)"
+        )
+        assertTrue(note.contains(OrderMetaHelper.OPEN_BILL_TAG))
+        assertEquals("10% (-Rp5.000)", OrderMetaHelper.extractDiscountLabel(note))
+        assertEquals("Meja dekat jendela", OrderMetaHelper.stripTags(note))
+
+        val openOrder = CloudOrder(
+            id = "ob1",
+            status = CloudOrderStatus.PENDING.name,
+            totalAmount = 50_000L,
+            paidAmount = 0L,
+            note = note
+        )
+        assertTrue(OrderMetaHelper.isOpenBill(openOrder))
+        assertFalse(OrderMetaHelper.isOpenBill(openOrder.copy(status = CloudOrderStatus.CANCELLED.name)))
+
+        val settledNote = OrderMetaHelper.settleNote(note)
+        assertFalse(settledNote.contains(OrderMetaHelper.OPEN_BILL_TAG))
+        assertEquals("10% (-Rp5.000)", OrderMetaHelper.extractDiscountLabel(settledNote))
+        assertEquals("Meja dekat jendela", OrderMetaHelper.stripTags(settledNote))
+
+        val receipt = CloudReceiptFormatter.formatCustomerReceipt(openOrder, "Cabang Dago", PaperWidth.MM_58)
+        assertTrue(receipt.contains("BELUM BAYAR"))
+        assertTrue(receipt.contains("10% (-Rp5.000)"))
+    }
+
+    @Test
+    fun `quick variant catalog detects spicy categories and combines unique notes`() {
+        assertTrue(QuickVariantCatalog.isSpicyCategory("Bakmie"))
+        assertTrue(QuickVariantCatalog.isSpicyCategory("Ramen Spesial"))
+        assertFalse(QuickVariantCatalog.isSpicyCategory("Minuman"))
+
+        val combined = QuickVariantCatalog.combineNote(
+            spicyLevel = "Lv 3",
+            selectedChips = linkedSetOf("Pisah kuah", "Ekstra sambal"),
+            customNote = "Pisah kuah"
+        )
+        assertEquals("Lv 3, Pisah kuah, Ekstra sambal", combined)
+    }
+
+    @Test
+    fun `kitchen timer helper classifies urgency and formats elapsed minutes`() {
+        assertEquals(KitchenUrgency.NORMAL, KitchenTimerHelper.urgencyFor(0L))
+        assertEquals(KitchenUrgency.NORMAL, KitchenTimerHelper.urgencyFor(4L))
+        assertEquals(KitchenUrgency.WARNING, KitchenTimerHelper.urgencyFor(5L))
+        assertEquals(KitchenUrgency.WARNING, KitchenTimerHelper.urgencyFor(9L))
+        assertEquals(KitchenUrgency.URGENT, KitchenTimerHelper.urgencyFor(10L))
+
+        assertEquals("< 1 mnt", KitchenTimerHelper.formatElapsed(0L))
+        assertEquals("7 mnt", KitchenTimerHelper.formatElapsed(7L))
+        assertEquals("1j 15m", KitchenTimerHelper.formatElapsed(75L))
+    }
+
+    @Test
+    fun `sales analytics helper filters ranks top menus peak hour and exports csv`() {
+        val orders = listOf(
+            CloudOrder(
+                id = "o1",
+                orderCode = "BJ-270101-001",
+                dateIso = "2027-01-01",
+                timeLabel = "12:15",
+                totalAmount = 45_000L,
+                paidAmount = 45_000L,
+                status = CloudOrderStatus.DONE.name,
+                items = listOf(
+                    CloudOrderLineItem("Bakmie Rawit", 2, 20_000L).toMap(),
+                    CloudOrderLineItem("Es Teh", 1, 5_000L).toMap()
+                ),
+                note = "Tanpa \"daun\" bawang"
+            ),
+            CloudOrder(
+                id = "o2",
+                orderCode = "BJ-270101-002",
+                dateIso = "2027-01-01",
+                timeLabel = "12:40",
+                totalAmount = 20_000L,
+                paidAmount = 0L,
+                status = CloudOrderStatus.PENDING.name,
+                items = listOf(CloudOrderLineItem("Bakmie Rawit", 1, 20_000L).toMap()),
+                note = "[BELUM BAYAR]"
+            ),
+            CloudOrder(
+                id = "o3",
+                orderCode = "BJ-270101-003",
+                dateIso = "2027-01-01",
+                timeLabel = "19:10",
+                totalAmount = 30_000L,
+                paidAmount = 30_000L,
+                status = CloudOrderStatus.CANCELLED.name,
+                items = listOf(CloudOrderLineItem("Menu Batal", 3, 10_000L).toMap())
+            )
+        )
+        val filtered = SalesAnalyticsHelper.filterOrders(orders, "2027-01-01", "2027-01-01")
+        assertEquals(2, filtered.size)
+
+        val analytics = SalesAnalyticsHelper.buildAnalytics(filtered)
+        assertEquals("Bakmie Rawit", analytics.topMenus.first().name)
+        assertEquals(3, analytics.topMenus.first().qty)
+        assertEquals(60_000L, analytics.topMenus.first().revenue)
+        assertEquals("12:00", analytics.peakHourLabel)
+
+        val swapped = SalesAnalyticsHelper.dateRangeFor(ReportPeriod.CUSTOM, "2027-01-10", "2027-01-02", "2027-01-10")
+        assertEquals("2027-01-02" to "2027-01-10", swapped)
+
+        val petty = listOf(
+            CloudPettyCash(id = "p1", dateIso = "2027-01-01", timeLabel = "10:00", note = "Es batu", amount = 10_000L)
+        )
+        val csv = SalesAnalyticsHelper.buildCsvReport(filtered, petty, "2027-01-01", "2027-01-01", "Cabang Dago")
+        assertTrue(csv.contains("PENJUALAN"))
+        assertTrue(csv.contains("BELUM BAYAR"))
+        assertTrue(csv.contains("KAS_KELUAR"))
+        assertTrue(csv.contains("\"\"daun\"\""))
+        assertTrue(csv.contains("Bersih,,55000"))
+    }
+
+    @Test
+    fun `local pos backup codec round trips full store payload and rejects invalid json`() {
+        val payload = LocalPosBackupPayload(
+            settings = CloudStoreSettings(
+                id = "store",
+                outletName = "Cabang Dago",
+                activeCashierName = "Sari",
+                orderPrefix = "BJ",
+                menuSeeded = true
+            ),
+            menuItems = listOf(
+                CloudMenuItem(id = "m1", name = "Bakmie Katsu", category = "Bakmie", price = 22_000L, originalPrice = 20_000L)
+            ),
+            orders = listOf(
+                CloudOrder(
+                    id = "o1",
+                    orderCode = "BJ-270101-001",
+                    dateIso = "2027-01-01",
+                    timeLabel = "13:00",
+                    totalAmount = 22_000L,
+                    paidAmount = 25_000L,
+                    changeAmount = 3_000L,
+                    items = listOf(CloudOrderLineItem("Bakmie Katsu", 1, 22_000L, "Lv 2").toMap())
+                )
+            ),
+            pettyCash = listOf(
+                CloudPettyCash(id = "p1", dateIso = "2027-01-01", timeLabel = "09:00", note = "Galon", amount = 18_000L)
+            ),
+            drawerReports = listOf(
+                CloudDrawerReport(id = "d1", dateIso = "2027-01-01", totalCash = 500_000L, modalAmount = 100_000L, netCash = 400_000L)
+            )
+        )
+
+        val json = LocalPosBackupCodec.encode(payload)
+        val decoded = LocalPosBackupCodec.decode(json)
+        assertEquals(4, decoded?.totalRecords)
+        assertEquals("Cabang Dago", decoded?.settings?.outletName)
+        assertEquals(22_000L, decoded?.menuItems?.first()?.price)
+        assertEquals("Lv 2", decoded?.orders?.first()?.parsedItems()?.first()?.note)
+        assertEquals("Galon", decoded?.pettyCash?.first()?.note)
+        assertEquals(400_000L, decoded?.drawerReports?.first()?.netCash)
+
+        assertNull(LocalPosBackupCodec.decode("""{"app":"OtherApp"}"""))
+        assertNull(LocalPosBackupCodec.decode("{invalid"))
+        assertNull(LocalPosBackupCodec.decode(""))
+    }
+
+    @Test
+    fun `cloud sync status resolver distinguishes local offline syncing error and synced`() {
+        val local = CloudSyncSnapshot(isCloudLinked = false)
+        assertEquals(CloudSyncState.LOCAL_ONLY, CloudSyncStatusResolver.resolve(local, isOnline = true))
+        assertEquals(CloudSyncState.LOCAL_ONLY, CloudSyncStatusResolver.resolve(local, isOnline = false))
+
+        val offline = CloudSyncSnapshot(isCloudLinked = true, hasServerAck = true, isFromCache = false)
+        assertEquals(CloudSyncState.OFFLINE, CloudSyncStatusResolver.resolve(offline, isOnline = false))
+
+        val pending = CloudSyncSnapshot(isCloudLinked = true, pendingWritesCount = 2, hasServerAck = true, isFromCache = false)
+        assertEquals(CloudSyncState.SYNCING, CloudSyncStatusResolver.resolve(pending, isOnline = true))
+
+        val checking = CloudSyncSnapshot(isCloudLinked = true, isChecking = true, hasServerAck = true, isFromCache = false)
+        assertEquals(CloudSyncState.SYNCING, CloudSyncStatusResolver.resolve(checking, isOnline = true))
+
+        val cacheOnly = CloudSyncSnapshot(isCloudLinked = true, isFromCache = true, hasServerAck = false)
+        assertEquals(CloudSyncState.SYNCING, CloudSyncStatusResolver.resolve(cacheOnly, isOnline = true))
+
+        val error = CloudSyncSnapshot(isCloudLinked = true, lastError = "Timeout", hasServerAck = true, isFromCache = false)
+        assertEquals(CloudSyncState.ERROR, CloudSyncStatusResolver.resolve(error, isOnline = true))
+
+        val synced = CloudSyncSnapshot(isCloudLinked = true, pendingWritesCount = 0, isFromCache = false, hasServerAck = true)
+        assertEquals(CloudSyncState.SYNCED, CloudSyncStatusResolver.resolve(synced, isOnline = true))
+
+        assertEquals("Belum ada", CloudSyncStatusResolver.formatLastSyncedLabel(null, nowMs = 100_000L))
+        assertEquals("Baru saja", CloudSyncStatusResolver.formatLastSyncedLabel(90_000L, nowMs = 100_000L))
+        assertEquals("3 mnt lalu", CloudSyncStatusResolver.formatLastSyncedLabel(100_000L, nowMs = 280_000L))
+    }
 }
+
+

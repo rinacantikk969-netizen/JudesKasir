@@ -96,6 +96,55 @@ class KasirPrintBridge(
     fun getSelectedPrinterJson(): String = onGetSelectedPrinterJson()
 }
 
+class KasirMenuBridge(
+    private val onGetOverridesJson: () -> String,
+    private val onSavePriceOverride: (
+        originalName: String,
+        displayName: String,
+        customPrice: Long,
+        originalPrice: Long,
+        category: String
+    ) -> Unit,
+    private val onGetStorageSnapshotJson: () -> String,
+    private val onSaveStorageSnapshot: (key: String, value: String) -> Unit
+) {
+    @JavascriptInterface
+    fun getOverridesJson(): String = onGetOverridesJson()
+
+    @JavascriptInterface
+    fun savePriceOverride(
+        originalName: String?,
+        displayName: String?,
+        customPrice: Double,
+        originalPrice: Double,
+        category: String?
+    ) {
+        val cleanOrig = originalName?.trim().orEmpty()
+        val price = customPrice.toLong()
+        if (cleanOrig.isEmpty() || price <= 0L) return
+        val cleanDisplay = displayName?.trim().orEmpty().ifEmpty { cleanOrig }
+        onSavePriceOverride(
+            cleanOrig,
+            cleanDisplay,
+            price,
+            originalPrice.toLong().coerceAtLeast(0L),
+            category?.trim().orEmpty()
+        )
+    }
+
+    @JavascriptInterface
+    fun getStorageSnapshotJson(): String = onGetStorageSnapshotJson()
+
+    @JavascriptInterface
+    fun saveStorageSnapshot(key: String?, value: String?) {
+        val cleanKey = key?.trim().orEmpty()
+        val cleanValue = value.orEmpty()
+        if (cleanKey.isNotEmpty() && cleanValue.isNotEmpty()) {
+            onSaveStorageSnapshot(cleanKey, cleanValue)
+        }
+    }
+}
+
 object KasirWebViewHelper {
 
     private const val TAG = "KasirWebView"
@@ -124,7 +173,17 @@ object KasirWebViewHelper {
         onRequestBluetoothPrinterAsync: (String) -> Unit,
         onIsBluetoothAvailable: () -> Boolean,
         onRequestUsbPrinter: () -> Boolean,
-        onGetSelectedPrinterJson: () -> String
+        onGetSelectedPrinterJson: () -> String,
+        onGetMenuOverridesJson: () -> String = { "[]" },
+        onSaveMenuPriceOverride: (
+            originalName: String,
+            displayName: String,
+            customPrice: Long,
+            originalPrice: Long,
+            category: String
+        ) -> Unit = { _, _, _, _, _ -> },
+        onGetMenuStorageSnapshotJson: () -> String = { "{}" },
+        onSaveMenuStorageSnapshot: (key: String, value: String) -> Unit = { _, _ -> }
     ): WebView {
         val webView = WebView(context).apply {
             layoutParams = ViewGroup.LayoutParams(
@@ -185,6 +244,22 @@ object KasirWebViewHelper {
                 onGetSelectedPrinterJson = { onGetSelectedPrinterJson() }
             ),
             KasirConfig.PRINT_BRIDGE_NAME
+        )
+
+        webView.addJavascriptInterface(
+            KasirMenuBridge(
+                onGetOverridesJson = { onGetMenuOverridesJson() },
+                onSavePriceOverride = { orig, display, price, origPrice, cat ->
+                    webView.post {
+                        onSaveMenuPriceOverride(orig, display, price, origPrice, cat)
+                    }
+                },
+                onGetStorageSnapshotJson = { onGetMenuStorageSnapshotJson() },
+                onSaveStorageSnapshot = { key, value ->
+                    webView.post { onSaveMenuStorageSnapshot(key, value) }
+                }
+            ),
+            KasirConfig.MENU_BRIDGE_NAME
         )
 
         webView.webViewClient = object : WebViewClient() {
@@ -315,6 +390,7 @@ object KasirWebViewHelper {
         try {
             webView.stopLoading()
             webView.removeJavascriptInterface(KasirConfig.PRINT_BRIDGE_NAME)
+            webView.removeJavascriptInterface(KasirConfig.MENU_BRIDGE_NAME)
             (webView.parent as? ViewGroup)?.removeView(webView)
             webView.onPause()
             webView.removeAllViews()
@@ -366,6 +442,7 @@ object KasirWebViewHelper {
 
     private fun injectPrinterBridge(view: WebView?) {
         view?.evaluateJavascript(KasirPrinterBridgeScript.SCRIPT, null)
+        view?.evaluateJavascript(KasirMenuPriceBridgeScript.SCRIPT, null)
     }
 
     private fun handleUri(context: Context, uri: Uri): Boolean {
@@ -488,47 +565,84 @@ object KasirWebViewHelper {
         offscreen.settings.javaScriptEnabled = false
         offscreen.settings.loadsImagesAutomatically = true
         offscreen.settings.useWideViewPort = false
+        offscreen.settings.cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
         offscreen.layout(0, 0, targetWidthPx, 100)
 
+        val mainHandler = Handler(Looper.getMainLooper())
         var completed = false
-        offscreen.webViewClient = object : WebViewClient() {
-            override fun onPageFinished(view: WebView?, url: String?) {
-                if (completed || view == null) return
-                Handler(Looper.getMainLooper()).postDelayed({
-                    if (completed) return@postDelayed
-                    completed = true
+
+        fun captureAndEncode(view: WebView) {
+            if (completed) return
+            completed = true
+            try {
+                val contentHeightCss = view.contentHeight.coerceAtLeast(80)
+                val densityScale = view.resources.displayMetrics.density.coerceAtLeast(1f)
+                val measuredHeight = (contentHeightCss * densityScale)
+                    .toInt()
+                    .coerceIn(100, 2600)
+                view.measure(
+                    View.MeasureSpec.makeMeasureSpec(targetWidthPx, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(measuredHeight, View.MeasureSpec.EXACTLY)
+                )
+                view.layout(0, 0, targetWidthPx, measuredHeight)
+                val bitmap = Bitmap.createBitmap(
+                    targetWidthPx,
+                    measuredHeight,
+                    Bitmap.Config.ARGB_8888
+                )
+                val canvas = Canvas(bitmap)
+                canvas.drawColor(android.graphics.Color.WHITE)
+                view.draw(canvas)
+                destroyWebViewSafely(view)
+
+                // Encode monochrome raster off the main UI thread so the UI never stalls
+                Thread {
                     try {
-                        val contentHeightCss = view.contentHeight.coerceAtLeast(80)
-                        val densityScale = view.resources.displayMetrics.density.coerceAtLeast(1f)
-                        val measuredHeight = (contentHeightCss * densityScale)
-                            .toInt()
-                            .coerceIn(100, 2600)
-                        view.measure(
-                            View.MeasureSpec.makeMeasureSpec(targetWidthPx, View.MeasureSpec.EXACTLY),
-                            View.MeasureSpec.makeMeasureSpec(measuredHeight, View.MeasureSpec.EXACTLY)
-                        )
-                        view.layout(0, 0, targetWidthPx, measuredHeight)
-                        val bitmap = Bitmap.createBitmap(
-                            targetWidthPx,
-                            measuredHeight,
-                            Bitmap.Config.ARGB_8888
-                        )
-                        val canvas = Canvas(bitmap)
-                        canvas.drawColor(android.graphics.Color.WHITE)
-                        view.draw(canvas)
                         val escPos = EscPosRasterEncoder.encodeBitmap(
                             bitmap = bitmap,
                             threshold = darkness.threshold,
                             feedLines = feedLines
                         )
-                        bitmap.recycle()
-                        onRendered(Result.success(escPos))
+                        mainHandler.post { onRendered(Result.success(escPos)) }
                     } catch (e: Exception) {
-                        onRendered(Result.failure(e))
+                        mainHandler.post { onRendered(Result.failure(e)) }
                     } finally {
-                        destroyWebViewSafely(view)
+                        bitmap.recycle()
                     }
-                }, 120L)
+                }.start()
+            } catch (e: Exception) {
+                destroyWebViewSafely(view)
+                onRendered(Result.failure(e))
+            }
+        }
+
+        val watchdog = Runnable { captureAndEncode(offscreen) }
+        mainHandler.postDelayed(watchdog, 700L)
+
+        offscreen.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): android.webkit.WebResourceResponse? {
+                val host = request?.url?.host?.lowercase().orEmpty()
+                if (host.contains("fonts.googleapis.com") ||
+                    host.contains("fonts.gstatic.com") ||
+                    host.contains("google-analytics.com") ||
+                    host.contains("googletagmanager.com")
+                ) {
+                    return android.webkit.WebResourceResponse(
+                        "text/css",
+                        "UTF-8",
+                        java.io.ByteArrayInputStream(ByteArray(0))
+                    )
+                }
+                return super.shouldInterceptRequest(view, request)
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                if (completed || view == null) return
+                mainHandler.removeCallbacks(watchdog)
+                mainHandler.postDelayed({ captureAndEncode(view) }, 40L)
             }
         }
         offscreen.loadDataWithBaseURL(KasirConfig.BASE_URL, wrapped, "text/html", "UTF-8", null)
@@ -557,6 +671,28 @@ object KasirWebViewHelper {
         val safeReason = org.json.JSONObject.quote(reason)
         val js = "window.__judesRejectBtRequest && window.__judesRejectBtRequest($safeId, $safeReason);"
         webView.post { webView.evaluateJavascript(js, null) }
+    }
+
+    fun pushMenuOverrides(webView: WebView?, overridesJson: String) {
+        webView ?: return
+        val safeJson = org.json.JSONObject.quote(overridesJson)
+        val js = "window.__judesUpdateMenuOverrides && window.__judesUpdateMenuOverrides($safeJson);"
+        webView.post { webView.evaluateJavascript(js, null) }
+    }
+
+    fun scrapeMenuItemsFromWeb(
+        webView: WebView?,
+        onResult: (List<ScrapedWebMenuItem>) -> Unit
+    ) {
+        if (webView == null) {
+            onResult(emptyList())
+            return
+        }
+        val js = "(function(){ return window.__judesScrapeMenuItems ? window.__judesScrapeMenuItems() : '[]'; })();"
+        webView.evaluateJavascript(js) { raw ->
+            val unescaped = decodeJsString(raw)
+            onResult(MenuPriceOverrideCodec.decodeScrapedItems(unescaped))
+        }
     }
 
     private fun thermalMediaSize(paperWidth: PaperWidth): PrintAttributes.MediaSize {

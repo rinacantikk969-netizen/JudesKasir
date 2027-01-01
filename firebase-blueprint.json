@@ -1,0 +1,121 @@
+{
+  "entities": {
+    "StoreSettings": {
+      "title": "StoreSettings",
+      "description": "Outlet-level configuration and one-time menu seeding marker for a Judes Kasir account.",
+      "type": "object",
+      "properties": {
+        "outletName": { "type": "string", "description": "Outlet display name printed on receipts." },
+        "activeCashierName": { "type": "string", "description": "Last active cashier name." },
+        "orderPrefix": { "type": "string", "description": "Prefix for generated order codes (e.g. BJ)." },
+        "menuSeeded": { "type": "boolean", "description": "Whether initial Bakmie Judes catalog was seeded once." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["outletName", "activeCashierName", "orderPrefix", "menuSeeded", "createdAt", "updatedAt"]
+    },
+    "MenuItem": {
+      "title": "MenuItem",
+      "description": "Persistent Bakmie Judes menu item whose price, name, and availability never reset automatically.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Display name of the menu item." },
+        "category": { "type": "string", "description": "Menu category (e.g. Paket Hemat, Bakmie, Ramen, Dimsum, Minuman)." },
+        "price": { "type": "integer", "description": "Current active selling price in Rupiah." },
+        "originalPrice": { "type": "integer", "description": "Reference starting price in Rupiah." },
+        "available": { "type": "boolean", "description": "Whether the menu item is currently in stock." },
+        "hidden": { "type": "boolean", "description": "Whether the menu item is hidden from the Kasir catalog." },
+        "sortOrder": { "type": "integer", "description": "Display ordering index." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["name", "category", "price", "originalPrice", "available", "hidden", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Unified POS transaction and kitchen queue ticket synced in real time across devices.",
+      "type": "object",
+      "properties": {
+        "orderCode": { "type": "string", "description": "Human-readable order code (e.g. BJ-270101-001)." },
+        "dateIso": { "type": "string", "description": "Order date in YYYY-MM-DD format." },
+        "timeLabel": { "type": "string", "description": "Order time in HH:mm format." },
+        "shiftLabel": { "type": "string", "description": "Active shift name." },
+        "cashierName": { "type": "string", "description": "Cashier who created the order." },
+        "tableOrCustomer": { "type": "string", "description": "Optional table number or customer name." },
+        "orderType": { "type": "string", "enum": ["DINE_IN", "TAKE_AWAY", "DELIVERY"] },
+        "paymentMethod": { "type": "string", "enum": ["TUNAI", "QRIS", "TRANSFER"] },
+        "status": { "type": "string", "enum": ["PENDING", "COOKING", "READY", "DONE", "CANCELLED"] },
+        "items": { "type": "array", "description": "Bounded list (1..40) of line item maps { name, qty, price, note }." },
+        "totalAmount": { "type": "integer", "description": "Total order value in Rupiah." },
+        "paidAmount": { "type": "integer", "description": "Amount paid by customer in Rupiah." },
+        "changeAmount": { "type": "integer", "description": "Change returned in Rupiah." },
+        "note": { "type": "string", "description": "Optional kitchen/order note." },
+        "printedOnce": { "type": "boolean", "description": "Whether receipt was sent to printer." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["orderCode", "dateIso", "timeLabel", "shiftLabel", "cashierName", "tableOrCustomer", "orderType", "paymentMethod", "status", "items", "totalAmount", "paidAmount", "changeAmount", "note", "printedOnce", "createdAt", "updatedAt"]
+    },
+    "PettyCashEntry": {
+      "title": "PettyCashEntry",
+      "description": "Cash-out expense taken from the cashier drawer.",
+      "type": "object",
+      "properties": {
+        "dateIso": { "type": "string", "description": "Date in YYYY-MM-DD format." },
+        "timeLabel": { "type": "string", "description": "Time in HH:mm format." },
+        "shiftLabel": { "type": "string", "description": "Active shift name." },
+        "cashierName": { "type": "string", "description": "Cashier name." },
+        "note": { "type": "string", "description": "Expense description (e.g. Es batu, Gas elpiji)." },
+        "amount": { "type": "integer", "description": "Expense amount in Rupiah." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["dateIso", "timeLabel", "shiftLabel", "cashierName", "note", "amount", "createdAt", "updatedAt"]
+    },
+    "DrawerReport": {
+      "title": "DrawerReport",
+      "description": "Saved end-of-shift cash drawer reconciliation report.",
+      "type": "object",
+      "properties": {
+        "dateIso": { "type": "string", "description": "Date in YYYY-MM-DD format." },
+        "dateTimeLabel": { "type": "string", "description": "Formatted date/time label." },
+        "shiftLabel": { "type": "string", "description": "Active shift name." },
+        "cashierName": { "type": "string", "description": "Cashier name." },
+        "totalCash": { "type": "integer" },
+        "modalAmount": { "type": "integer" },
+        "netCash": { "type": "integer" },
+        "qrisTotal": { "type": "integer" },
+        "transferTotal": { "type": "integer" },
+        "hasExpectedCash": { "type": "boolean" },
+        "expectedCash": { "type": "integer" },
+        "variance": { "type": "integer" },
+        "summaryText": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["dateIso", "dateTimeLabel", "shiftLabel", "cashierName", "totalCash", "modalAmount", "netCash", "qrisTotal", "transferTotal", "hasExpectedCash", "expectedCash", "variance", "summaryText", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/StoreSettings" },
+      "description": "Outlet settings owned by the authenticated Google account."
+    },
+    "/users/{userId}/menu_items/{itemId}": {
+      "schema": { "$ref": "#/entities/MenuItem" },
+      "description": "Persistent menu catalog and pricing owned by the authenticated Google account."
+    },
+    "/users/{userId}/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Unified POS orders and kitchen tickets owned by the authenticated Google account."
+    },
+    "/users/{userId}/petty_cash/{entryId}": {
+      "schema": { "$ref": "#/entities/PettyCashEntry" },
+      "description": "Petty cash expenses owned by the authenticated Google account."
+    },
+    "/users/{userId}/drawer_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/DrawerReport" },
+      "description": "Cash drawer reconciliation reports owned by the authenticated Google account."
+    }
+  }
+}

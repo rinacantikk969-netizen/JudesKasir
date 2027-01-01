@@ -102,7 +102,8 @@ data class SettingsBackupData(
     val activeCashierName: String = "",
     val textZoom: Int = 100,
     val defaultModalAmount: Long? = null,
-    val outletName: String? = null
+    val outletName: String? = null,
+    val menuPriceOverrides: List<MenuPriceOverride>? = null
 )
 
 data class ShiftSlot(
@@ -493,6 +494,9 @@ object SettingsBackupCodec {
         if (data.outletName != null) {
             root.put("outletName", data.outletName.trim())
         }
+        if (data.menuPriceOverrides != null) {
+            root.put("menuPriceOverrides", JSONArray(MenuPriceOverrideCodec.encode(data.menuPriceOverrides)))
+        }
         return root.toString()
     }
 
@@ -520,6 +524,9 @@ object SettingsBackupCodec {
             val outletName = if (root.has("outletName") && !root.isNull("outletName")) {
                 root.optString("outletName", "").trim()
             } else null
+            val menuPriceOverrides = if (root.has("menuPriceOverrides") && !root.isNull("menuPriceOverrides")) {
+                MenuPriceOverrideCodec.decode(root.optJSONArray("menuPriceOverrides")?.toString())
+            } else null
             val zoom = root.optInt("textZoom", 100).coerceIn(85, 125)
             SettingsBackupData(
                 version = root.optInt("version", 1),
@@ -530,7 +537,8 @@ object SettingsBackupCodec {
                 activeCashierName = root.optString("activeCashierName", "").trim(),
                 textZoom = zoom,
                 defaultModalAmount = defaultModalAmount,
-                outletName = outletName
+                outletName = outletName,
+                menuPriceOverrides = menuPriceOverrides
             )
         } catch (_: Exception) {
             null

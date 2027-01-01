@@ -73,5 +73,8 @@ object KasirConfig {
     const val KEY_PRINT_DARKNESS = "printer_darkness_level"
     const val KEY_PRINT_FEED_LINES = "printer_feed_lines"
     const val KEY_OUTLET_NAME = "store_outlet_name"
+    const val KEY_MENU_PRICE_OVERRIDES = "menu_price_overrides_json"
+    const val KEY_WEB_MENU_STORAGE_SNAPSHOT = "web_menu_storage_snapshot_json"
     const val PRINT_BRIDGE_NAME = "AndroidPrinter"
+    const val MENU_BRIDGE_NAME = "AndroidMenu"
 }

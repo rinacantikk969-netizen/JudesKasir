@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.PointOfSale
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Sell
 import androidx.compose.material.icons.rounded.SettingsBluetooth
 import androidx.compose.material.icons.rounded.Summarize
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -94,7 +95,9 @@ fun KasirToolboxSheet(
     lastPrintedTime: String,
     localTxTodayCount: Int,
     localTxPendingCount: Int,
+    menuPriceOverrideCount: Int,
     onOpenLocalTransactions: () -> Unit,
+    onOpenMenuPrices: () -> Unit,
     onReprintLastReceipt: () -> Unit,
     onOpenCalculator: () -> Unit,
     onOpenCashDrawer: () -> Unit,
@@ -142,6 +145,19 @@ fun KasirToolboxSheet(
             badgeBg = if (localTxPendingCount > 0) errorBg else primaryBg,
             testTag = "toolbox_local_tx",
             onClick = { onDismiss(); onOpenLocalTransactions() }
+        ),
+        ToolboxTileData(
+            title = stringResource(R.string.toolbox_menu_price_short),
+            subtitle = if (menuPriceOverrideCount > 0) {
+                stringResource(R.string.toolbox_menu_price_desc, menuPriceOverrideCount)
+            } else {
+                stringResource(R.string.toolbox_menu_price_desc_empty)
+            },
+            icon = Icons.Rounded.Sell,
+            iconTint = secondary,
+            badgeBg = secondaryBg,
+            testTag = "toolbox_menu_prices",
+            onClick = { onDismiss(); onOpenMenuPrices() }
         ),
         ToolboxTileData(
             title = stringResource(R.string.toolbox_reprint_short),
